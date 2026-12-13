@@ -1,0 +1,43 @@
+# Настройки бота. Файл перечитывается каждый цикл: правки применяются без перезапуска.
+
+interval_minutes: 10        # как часто проверять источники
+posts_per_cycle: 1          # максимум постов в один канал за одну проверку
+min_score: 6                # ИИ ставит новости оценку 1-10; ниже этой не публикуем
+max_age_hours: 24           # новости старше не берём
+languages: [ru, uz]         # языки поста: [ru], [uz] или [ru, uz]
+timezone: Asia/Tashkent
+quiet_hours: {from: 23, to: 7}   # ночью не публикуем; удалите строку, чтобы постить круглосуточно
+
+channels:
+  - name: "ИТ новости"
+    chat_id: "@your_it_channel"          # @username канала или числовой id (-100...)
+    topic: "новости ИТ: технологии, релизы, облака, ИИ, железо, инфраструктура"
+    hashtags: "#IT #технологии"
+    feeds:
+      - https://habr.com/ru/rss/news/?fl=ru
+      - https://3dnews.ru/news/rss/
+      - https://www.cnews.ru/inc/rss/news.xml
+      - https://techcrunch.com/feed/
+      - https://www.theverge.com/rss/index.xml
+
+  - name: "ИБ"
+    chat_id: "@your_ib_channel"
+    topic: "информационная безопасность: защита компаний, регуляторика, инструменты, практика ИБ"
+    hashtags: "#ИБ #infosec"
+    feeds:
+      - https://www.securitylab.ru/_services/export/rss/
+      - https://xakep.ru/feed/
+      - https://habr.com/ru/rss/hub/infosecurity/all/?fl=ru
+      - https://www.anti-malware.ru/news/feed
+      - https://www.securityweek.com/feed/
+
+  - name: "Кибербезопасность"
+    chat_id: "@your_cyber_channel"
+    topic: "кибератаки, взломы, утечки, уязвимости (CVE), вредоносное ПО, хакерские группировки"
+    hashtags: "#кибербезопасность #cybersecurity"
+    feeds:
+      - https://www.bleepingcomputer.com/feed/
+      - https://feeds.feedburner.com/TheHackersNews
+      - https://krebsonsecurity.com/feed/
+      - https://www.darkreading.com/rss.xml
+      - https://therecord.media/feed

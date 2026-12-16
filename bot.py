@@ -40,7 +40,20 @@ def db_open():
     db = sqlite3.connect(DB_PATH)
     db.execute("CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, ts TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, val TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS posted (channel TEXT, title TEXT, ts TEXT)")
     return db
+
+
+def recent_titles(db, channel, n=40):
+    rows = db.execute("SELECT title FROM posted WHERE channel=? ORDER BY ts DESC LIMIT ?",
+                      (channel, n)).fetchall()
+    return [r[0] for r in rows]
+
+
+def remember_post(db, channel, title):
+    db.execute("INSERT INTO posted VALUES (?,?,?)",
+               (channel, title, datetime.now(timezone.utc).isoformat()))
+    db.commit()
 
 
 def norm_title(t):
@@ -153,13 +166,14 @@ PROMPT = """Ты редактор Telegram-канала «{channel}». Тема�
 
 Верни результат через инструмент post (поля: score, emoji, hashtags и по одному блоку на каждый язык: {fields}).
 
+{recent}
 Новость:
 Заголовок: {title}
 Текст: {text}
 """
 
 
-def ai_post(channel, entry, langs):
+def ai_post(channel, entry, langs, recent=()):
     text = strip_html(entry.get("summary", ""))[:2000]
     why = bool(channel.get("why_line"))
     limit = (300 if why else 380) if len(langs) > 1 else 650
@@ -168,6 +182,9 @@ def ai_post(channel, entry, langs):
         channel=channel["name"], topic=channel.get("topic", ""), limit=limit,
         langs=", ".join(LANG_NAMES[l] for l in langs), fields=fields,
         title=entry["title"], text=text or "(только заголовок)",
+        recent=("Уже опубликовано в канале (заголовки):\n" + "\n".join("- " + t for t in recent) +
+                "\nЕсли эта новость о том же событии, что и одна из уже опубликованных (даже из другого источника "
+                "или с новыми деталями), верни duplicate=true. Иначе duplicate=false.\n") if recent else "",
         score_hint=channel.get("score_hint") or "10 = крупный взлом, важная уязвимость, громкий релиз; 1 = реклама, вебинар, пресс-релиз",
         why_rule=("\n- отдельно поле why: одна фраза до 110 знаков — почему это важно читателю или что ему стоит сделать (обновиться, проверить настройки и т.п.); только то, что следует из новости." if why else ""),
         style=("Особые требования этого канала: " + channel["style"]) if channel.get("style") else "",
@@ -177,7 +194,8 @@ def ai_post(channel, entry, langs):
         bprops["why"] = {"type": "string"}
     block = {"type": "object", "properties": bprops, "required": list(bprops)}
     props = {"score": {"type": "integer"}, "emoji": {"type": "string"},
-             "hashtags": {"type": "array", "items": {"type": "string"}}}
+             "hashtags": {"type": "array", "items": {"type": "string"}},
+             "duplicate": {"type": "boolean"}}
     props.update({l: block for l in langs})
     tool = {"name": "post", "description": "Готовый пост для канала",
             "input_schema": {"type": "object", "properties": props,
@@ -195,8 +213,14 @@ def ai_post(channel, entry, langs):
         raise RuntimeError("API %s: %s" % (r.status_code, r.text[:200]))
     for b in r.json()["content"]:
         if b.get("type") == "tool_use":
-            return b["input"]
-    raise RuntimeError("ИИ не вернул пост")
+            post = b["input"]
+            if not post.get("duplicate"):
+                for l in langs:
+                    p = post.get(l) or {}
+                    if not (p.get("title") or "").strip() or not (p.get("body") or "").strip():
+                        raise ValueError("ИИ вернул пустой текст (%s)" % l)
+            return post
+    raise ValueError("ИИ не вернул пост")
 
 
 def plain_post(entry, langs):
@@ -295,18 +319,26 @@ def process_channel(db, cfg, ch):
         if posted >= cfg.get("posts_per_cycle", 1):
             break
         try:
-            post = ai_post(ch, e, langs) if AI_KEY else plain_post(e, langs)
+            post = ai_post(ch, e, langs, recent_titles(db, ch["name"])) if AI_KEY else plain_post(e, langs)
+        except ValueError as ex:
+            log.warning("[%s] пропуск, плохой ответ ИИ (%s): %s", ch["name"], ex, e["title"])
+            mark_seen(db, e)
+            continue
         except Exception as ex:
             # с ключом ИИ сырой пост не публикуем: попробуем эту новость в следующий раз
             log.warning("ИИ не ответил (%s), новость отложена", ex)
             break
         mark_seen(db, e)
+        if post.get("duplicate"):
+            log.info("[%s] пропуск (повтор темы): %s", ch["name"], e["title"])
+            continue
         if int(post.get("score", 10)) < cfg.get("min_score", 6):
             log.info("[%s] пропуск (оценка %s): %s", ch["name"], post.get("score"), e["title"])
             continue
         image = entry_image(e) or og_image(e["link"])
         if publish(ch["chat_id"], build_text(post, e, ch, langs), image):
             posted += 1
+            remember_post(db, ch["name"], (post.get(langs[0]) or {}).get("title") or e["title"])
             log.info("[%s] опубликовано: %s", ch["name"], e["title"])
     return posted
 

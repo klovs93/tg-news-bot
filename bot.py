@@ -291,6 +291,31 @@ def tg_photo_file(chat_id, path, caption):
     return r.ok
 
 
+def tg_album(chat_id, paths, caption):
+    """Несколько картинок одним постом; подпись у первой."""
+    if DRY_RUN:
+        log.info("[DRY_RUN] album %s -> %s\n%s", paths, chat_id, caption)
+        return True
+    if len(paths) == 1:
+        return tg_photo_file(chat_id, paths[0], caption)
+    media, files = [], {}
+    for i, p in enumerate(paths):
+        item = {"type": "photo", "media": "attach://p%d" % i}
+        if i == 0:
+            item.update({"caption": caption, "parse_mode": "HTML"})
+        media.append(item)
+        files["p%d" % i] = open(p, "rb")
+    try:
+        r = requests.post("https://api.telegram.org/bot%s/sendMediaGroup" % BOT_TOKEN,
+                          data={"chat_id": chat_id, "media": json.dumps(media)}, files=files, timeout=120)
+    finally:
+        for f in files.values():
+            f.close()
+    if not r.ok:
+        log.warning("Telegram sendMediaGroup: %s", r.text[:300])
+    return r.ok
+
+
 def publish(chat_id, text, image, default_image=None):
     if not image and default_image and os.path.exists(default_image) and len(strip_html(text)) <= 1000:
         if tg_photo_file(chat_id, default_image, text):
@@ -385,7 +410,7 @@ def meta_set(db, key, val):
 
 
 def fmt_num(x):
-    return ("%.2f" % x).replace(".", ",")
+    return "{:,.2f}".format(x).replace(",", " ").replace(".", ",")
 
 
 def post_rates(db, ch, remember=True):
@@ -415,6 +440,104 @@ def post_rates(db, ch, remember=True):
         log.info("[%s] опубликованы курсы на %s", ch["name"], date)
         return True
     return False
+
+
+BANK_NAMES = {
+    "Алоқабанк": "Aloqabank", "ИнфинБанк": "InFinBank", "Туронбанк": "Turonbank",
+    "Универсал банк": "Universalbank", "Ипак Йўли Банк": "Ipak Yo‘li Bank", "NBU": "O‘zmilliybank (NBU)",
+    "Агробанк": "Agrobank", "Асакабанк": "Asakabank", "Давр Банк": "Davr Bank", "Ипотека банк": "Ipoteka-bank",
+    "КДБ Банк Ўзбекистон": "KDB Bank O‘zbekiston", "Пойтахт банк": "Poytaxt Bank", "Трастбанк": "Trastbank",
+    "Узпромстройбанк (SQB)": "SQB (O‘zsanoatqurilishbank)", "Халқ банки": "Xalq banki",
+    "Микрокредитбанк": "Mikrokreditbank", "Капиталбанк": "Kapitalbank", "Хамкорбанк": "Hamkorbank",
+}
+CUR = {
+    "usd": {"idx": 0, "ccy": "USD", "emoji": "💵", "uz": "dollar", "ru": "доллара", "tag": "#dollar"},
+    "eur": {"idx": 1, "ccy": "EUR", "emoji": "💶", "uz": "yevro", "ru": "евро", "tag": "#yevro"},
+    "rub": {"idx": 2, "ccy": "RUB", "emoji": "🇷🇺", "uz": "rubl", "ru": "рубля", "tag": "#rubl"},
+}
+
+
+def to_num(x):
+    x = re.sub(r"[^\d.,]", "", html.unescape(x)).replace(",", ".")
+    return float(x) if x else None
+
+
+def fetch_bank_rates(cur):
+    """Курсы коммерческих банков со страницы spot.uz: [(банк, покупка, продажа)], время обновления."""
+    BR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"}
+    t = requests.get("https://www.spot.uz/ru/currency/usd/", headers=BR, timeout=30).text
+    tables = re.findall(r'<table class="exchange-rates exchange-rate-commercial-values".*?</table>', t, re.S)
+    if len(tables) < 3:
+        raise RuntimeError("на странице курсов изменилась разметка")
+    rows = []
+    for name, sale, purchase in re.findall(
+            r'<td class="bank-name">(.*?)</td>\s*<td class="sale value">(.*?)</td>\s*<td class="purchase value">(.*?)</td>',
+            tables[CUR[cur]["idx"]], re.S):
+        name = html.unescape(re.sub(r"<[^>]+>", "", name)).strip()
+        rows.append((BANK_NAMES.get(name, name), to_num(purchase), to_num(sale)))
+    m = re.search(r'Курс в коммерческих банках.*?<time datetime="([^"]+)"', t, re.S)
+    upd = datetime.fromisoformat(m.group(1)) if m else None
+    return rows, upd
+
+
+def next_fact(db, ch):
+    try:
+        facts = [x.strip() for x in open("topics/facts_uz.txt", encoding="utf-8") if x.strip() and not x.startswith("#")]
+    except OSError:
+        return ""
+    idx = int(meta_get(db, "fact_idx:" + ch["name"]) or 0)
+    meta_set(db, "fact_idx:" + ch["name"], idx + 1)
+    return facts[idx % len(facts)]
+
+
+def post_bank_rates(db, ch, cur):
+    import cards
+    info = CUR[cur]
+    rows, upd = fetch_bank_rates(cur)
+    if len(rows) < 5:
+        raise RuntimeError("мало банков в таблице")
+    r = requests.get("https://cbu.uz/uz/arkhiv-kursov-valyut/json/", headers=UA, timeout=30)
+    r.raise_for_status()
+    cb = float({d["Ccy"]: d for d in r.json()}[info["ccy"]]["Rate"])
+    # лучший курс считаем только среди правдоподобных котировок (без явных выбросов)
+    buys = [b for _, b, _ in rows if b and cb * 0.80 <= b <= cb * 1.02]
+    sells = [s for _, _, s in rows if s and cb * 0.93 <= s <= cb * 1.25]
+    best_buy, best_sell = (max(buys) if buys else None), (min(sells) if sells else None)
+    rows.sort(key=lambda x: x[0].lower())
+    upd = upd or datetime.now(ZoneInfo("Asia/Tashkent"))
+    date_lines = (upd.strftime("%d.%m.%Y"), upd.strftime("%H:%M"))
+    fact = next_fact(db, ch)
+    per = 16
+    pages = [rows[i:i + per] for i in range(0, len(rows), per)]
+    os.makedirs("/tmp/cards", exist_ok=True)
+    paths = []
+    for i, part in enumerate(pages):
+        paths.append(cards.draw(
+            "/tmp/cards/%s_%d.png" % (cur, i), "Banklarda %s kursi" % info["uz"], "Курс %s в банках, в сумах" % info["ru"],
+            date_lines, ("Markaziy bank kursi · Курс ЦБ", fmt_num(cb)), part,
+            fact if i == len(pages) - 1 else "", best_buy, best_sell,
+            ("%d/%d" % (i + 1, len(pages))) if len(pages) > 1 else ""))
+
+    def names(val, pos):
+        ns = [x[0] for x in rows if x[pos] == val]
+        return ", ".join(ns[:3]) + (" va boshqalar" if len(ns) > 3 else "")
+
+    n = cards.num
+    cap = "%s <b>Banklarda %s kursi — %s</b>\n\n" % (info["emoji"], info["uz"], date_lines[0])
+    if best_buy:
+        cap += "🟢 Eng qimmat sotib oladi: <b>%s</b> — %s\n" % (n(best_buy), html.escape(names(best_buy, 1)))
+    if best_sell:
+        cap += "🟢 Eng arzon sotadi: <b>%s</b> — %s\n" % (n(best_sell), html.escape(names(best_sell, 2)))
+    cap += ("🏛 Markaziy bank kursi: %s\n\n"
+            "🇷🇺 Курс %s в банках: кто дороже всех покупает и дешевле всех продаёт — выделено зелёным. "
+            "Курсы справочные, в отделении могут отличаться.\n\n"
+            "ℹ️ Kurslar ma’lumot uchun, bank bo‘limida farq qilishi mumkin.\n"
+            '🔗 <a href="https://www.spot.uz/ru/currency/%s/">Manba: spot.uz</a>, yangilangan %s %s\n%s #kurs'
+            % (fmt_num(cb), info["ru"], cur, date_lines[0], date_lines[1], info["tag"]))
+    ok = tg_album(ch["chat_id"], paths, cap)
+    if ok:
+        log.info("[%s] опубликованы курсы банков: %s (%d банков)", ch["name"], cur, len(rows))
+    return ok
 
 
 STABLE = {"usdt", "usdc", "dai", "busd", "fdusd", "usde", "usds", "tusd", "pyusd", "usd1", "usdd", "frax"}
@@ -545,6 +668,8 @@ def process_schedule(db, cfg, ch):
                 ok = post_rates(db, ch)
             elif slot["kind"] == "crypto":
                 ok = post_crypto(db, ch)
+            elif slot["kind"].startswith("bank_"):
+                ok = post_bank_rates(db, ch, slot["kind"][5:])
             else:
                 ok = gen_post(db, ch, slot, langs)
         except Exception as ex:
@@ -572,6 +697,8 @@ def run_now(db, cfg, ch):
                 post_rates(db, ch, remember=False)
             elif kind == "crypto":
                 post_crypto(db, ch)
+            elif kind.startswith("bank_"):
+                post_bank_rates(db, ch, kind[5:])
             elif kind == "news":
                 process_channel(db, cfg, ch)
             else:

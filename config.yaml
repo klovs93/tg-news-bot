@@ -41,3 +41,22 @@ channels:
       - https://krebsonsecurity.com/feed/
       - https://www.darkreading.com/rss.xml
       - https://therecord.media/feed
+
+  - name: "Qalqon Ops"
+    chat_id: "@qalqon_ops"
+    topic: "новое для системных и сетевых администраторов, DBA и DevOps: релизы, новые фичи, полезные инструменты"
+    style: "тело поста строится так: что вышло, что нового или что изменилось, кому это пригодится. Называй версию продукта, если она есть в новости."
+    score_hint: "10 = крупный релиз или важная новая возможность популярного инструмента (Linux, Kubernetes, PostgreSQL, Zabbix, Grafana, Ansible, Terraform, VMware, Proxmox, Cisco, MikroTik); 5 = обычное обновление или полезная утилита; 1 = реклама, вебинар, вакансия, общие рассуждения"
+    hashtags: "#ops #devops #sysadmin"
+    feeds:
+      - https://www.opennet.ru/opennews/opennews_all_utf.rss
+      - https://www.phoronix.com/rss.php
+      - https://lwn.net/headlines/rss
+      - https://kubernetes.io/feed.xml
+      - https://www.postgresql.org/news.rss
+      - https://www.cncf.io/feed/
+      - https://grafana.com/blog/index.xml
+      - https://blog.zabbix.com/feed/
+      - https://www.percona.com/blog/feed/
+      - https://habr.com/ru/rss/hub/sys_admin/all/?fl=ru
+      - https://habr.com/ru/rss/hub/devops/all/?fl=ru

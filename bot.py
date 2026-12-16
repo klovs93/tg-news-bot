@@ -146,7 +146,8 @@ PROMPT = """Ты редактор Telegram-канала «{channel}». Тема�
 - только факты из новости, ничего не выдумывай; без хэштегов и без ссылок.
 
 Языки: {langs}.
-Также оцени интерес новости для аудитории канала от 1 до 10 (10 = крупный взлом, важная уязвимость, громкий релиз; 1 = реклама, вебинар, пресс-релиз).
+Также оцени интерес новости для аудитории канала от 1 до 10 ({score_hint}).
+{style}
 
 Верни результат через инструмент post (поля: score, emoji и по одному блоку title/body на каждый язык: {fields}).
 
@@ -164,6 +165,8 @@ def ai_post(channel, entry, langs):
         channel=channel["name"], topic=channel.get("topic", ""), limit=limit,
         langs=", ".join(LANG_NAMES[l] for l in langs), fields=fields,
         title=entry["title"], text=text or "(только заголовок)",
+        score_hint=channel.get("score_hint") or "10 = крупный взлом, важная уязвимость, громкий релиз; 1 = реклама, вебинар, пресс-релиз",
+        style=("Особые требования этого канала: " + channel["style"]) if channel.get("style") else "",
     )
     block = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
              "required": ["title", "body"]}

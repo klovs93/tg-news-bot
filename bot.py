@@ -246,7 +246,8 @@ def build_text(post, entry, channel, langs):
             text += "\n💡 <i>%s</i>" % html.escape(p["why"].strip())
         parts.append(text)
     src = re.sub(r"^www\.", "", re.sub(r"^https?://([^/]+).*", r"\1", entry["link"]))
-    tail = '🔗 <a href="%s">Источник: %s</a>' % (html.escape(entry["link"], quote=True), html.escape(src))
+    tail = '🔗 <a href="%s">%s: %s</a>' % (html.escape(entry["link"], quote=True),
+                                          html.escape(channel.get("source_label", "Источник")), html.escape(src))
     tags = []
     for t in post.get("hashtags") or []:
         t = re.sub(r"[^\w]", "", str(t))
@@ -255,6 +256,8 @@ def build_text(post, entry, channel, langs):
     tags = " ".join(tags[:3]) or channel.get("hashtags") or ""
     if tags:
         tail += "\n" + html.escape(tags)
+    if channel.get("footer"):
+        tail += "\n\n<i>%s</i>" % html.escape(channel["footer"])
     return "\n\n".join(parts + [tail])
 
 
@@ -275,7 +278,23 @@ def tg(method, payload):
     return r.ok
 
 
-def publish(chat_id, text, image):
+def tg_photo_file(chat_id, path, caption):
+    if DRY_RUN:
+        log.info("[DRY_RUN] sendPhoto(file %s) -> %s\n%s", path, chat_id, caption)
+        return True
+    with open(path, "rb") as f:
+        r = requests.post("https://api.telegram.org/bot%s/sendPhoto" % BOT_TOKEN,
+                          data={"chat_id": chat_id, "caption": caption, "parse_mode": "HTML"},
+                          files={"photo": f}, timeout=90)
+    if not r.ok:
+        log.warning("Telegram sendPhoto(file): %s", r.text[:300])
+    return r.ok
+
+
+def publish(chat_id, text, image, default_image=None):
+    if not image and default_image and os.path.exists(default_image) and len(strip_html(text)) <= 1000:
+        if tg_photo_file(chat_id, default_image, text):
+            return True
     if image and len(strip_html(text)) <= 1000:
         if tg("sendPhoto", {"chat_id": chat_id, "photo": image,
                             "caption": text, "parse_mode": "HTML"}):
@@ -304,6 +323,15 @@ def in_quiet_hours(cfg):
 
 def process_channel(db, cfg, ch):
     langs = ch.get("languages") or cfg.get("languages") or ["ru"]
+    if not ch.get("feeds"):
+        return 0
+    if ch.get("max_posts_per_day"):
+        tz = ZoneInfo(cfg.get("timezone", "Asia/Tashkent"))
+        day0 = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        n = db.execute("SELECT COUNT(*) FROM posted WHERE channel=? AND ts>=?",
+                       (ch["name"], day0.isoformat())).fetchone()[0]
+        if n >= ch["max_posts_per_day"]:
+            return 0
     items = collect(ch["feeds"], cfg.get("max_age_hours", 24))
     fresh = [e for e in items if not is_seen(db, e)]
     first = db.execute("SELECT 1 FROM meta WHERE key=?", ("init:" + ch["name"],)).fetchone() is None
@@ -336,11 +364,142 @@ def process_channel(db, cfg, ch):
             log.info("[%s] пропуск (оценка %s): %s", ch["name"], post.get("score"), e["title"])
             continue
         image = entry_image(e) or og_image(e["link"])
-        if publish(ch["chat_id"], build_text(post, e, ch, langs), image):
+        if publish(ch["chat_id"], build_text(post, e, ch, langs), image, ch.get("default_image")):
             posted += 1
+            if ch.get("max_posts_per_day"):
+                posted = 10 ** 6  # в каналах с дневным лимитом публикуем не больше одной новости за проверку
             remember_post(db, ch["name"], (post.get(langs[0]) or {}).get("title") or e["title"])
             log.info("[%s] опубликовано: %s", ch["name"], e["title"])
     return posted
+
+
+# ---------- рубрики по расписанию ----------
+def meta_get(db, key):
+    r = db.execute("SELECT val FROM meta WHERE key=?", (key,)).fetchone()
+    return r[0] if r else None
+
+
+def meta_set(db, key, val):
+    db.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, str(val)))
+    db.commit()
+
+
+def fmt_num(x):
+    return ("%.2f" % x).replace(".", ",")
+
+
+def post_rates(db, ch):
+    """Официальные курсы Центробанка Узбекистана (cbu.uz)."""
+    r = requests.get("https://cbu.uz/uz/arkhiv-kursov-valyut/json/", headers=UA, timeout=30)
+    r.raise_for_status()
+    data = {d["Ccy"]: d for d in r.json()}
+    date = data["USD"]["Date"]
+    if meta_get(db, "rates_date:" + ch["name"]) == date:
+        log.info("[%s] курсы на %s уже публиковались", ch["name"], date)
+        return True
+    rows = []
+    for code, flag in (("USD", "🇺🇸"), ("EUR", "🇪🇺"), ("RUB", "🇷🇺"), ("KZT", "🇰🇿"), ("CNY", "🇨🇳")):
+        d = data.get(code)
+        if not d:
+            continue
+        rate, diff = float(d["Rate"]), float(d.get("Diff") or 0)
+        arrow = "🔺 +" if diff > 0 else ("🔻 −" if diff < 0 else "▫️ ")
+        rows.append("%s <b>%s</b>: %s  %s%s" % (flag, code, fmt_num(rate), arrow, fmt_num(abs(diff))))
+    text = ("💱 <b>Valyuta kursi — %s</b>\nMarkaziy bank rasmiy kursi, so‘mda:\n\n%s\n\n"
+            "🇷🇺 Официальный курс Центробанка на %s, в сумах. Стрелка показывает изменение к прошлому курсу.\n\n"
+            '🔗 <a href="https://cbu.uz/uz/arkhiv-kursov-valyut/">Manba: cbu.uz</a>\n#valyuta #kurs'
+            % (date, "\n".join(rows), date))
+    if publish(ch["chat_id"], text, None, ch.get("default_image")):
+        meta_set(db, "rates_date:" + ch["name"], date)
+        log.info("[%s] опубликованы курсы на %s", ch["name"], date)
+        return True
+    return False
+
+
+GEN_PROMPT = """Ты автор Telegram-канала «{channel}» о личных финансах для обычных людей в Узбекистане.
+Напиши пост рубрики «{rubric}» на тему: {topic}
+
+Требования:
+- языки: {langs}; на каждом языке заголовок до 70 знаков и текст до {limit} знаков;
+- очень простой язык, без терминов; если термин нужен, объясни его в скобках;
+- один конкретный пример с условными круглыми числами в сумах, расчёт должен быть арифметически верным;
+- не называй конкретные банки, не обещай доход, не советуй, куда нести деньги;
+- не приводи конкретные действующие ставки, суммы государственных гарантий, номера и нормы законов: ты не можешь
+  проверить их актуальность. Объясняй принцип и советуй уточнить условия в договоре или в банке;
+{extra}
+Уже публиковалось в этой рубрике (не повторяй):
+{recent}
+
+Верни результат через инструмент post."""
+
+
+def gen_post(db, ch, slot, langs):
+    kind = slot["kind"]
+    path = slot["topics"]
+    topics = [t.strip() for t in open(path, encoding="utf-8") if t.strip() and not t.startswith("#")]
+    key = "topic_idx:%s:%s" % (ch["name"], kind)
+    idx = int(meta_get(db, key) or 0)
+    topic = topics[idx % len(topics)]
+    rkey = ch["name"] + ":" + kind
+    block = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
+             "required": ["title", "body"]}
+    tool = {"name": "post", "description": "Готовый пост",
+            "input_schema": {"type": "object", "properties": {l: block for l in langs}, "required": list(langs)}}
+    prompt = GEN_PROMPT.format(
+        channel=ch["name"], rubric=slot.get("rubric", kind), topic=topic,
+        langs=", ".join(LANG_NAMES[l] for l in langs), limit=slot.get("limit", 400),
+        extra=("- " + slot["extra"] + "\n") if slot.get("extra") else "",
+        recent="\n".join("- " + t for t in recent_titles(db, rkey, 30)) or "- (пока ничего)")
+    r = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": AI_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+        json={"model": slot.get("model") or AI_MODEL, "max_tokens": 2000, "tools": [tool],
+              "tool_choice": {"type": "tool", "name": "post"},
+              "messages": [{"role": "user", "content": prompt}]}, timeout=120)
+    if not r.ok:
+        raise RuntimeError("API %s: %s" % (r.status_code, r.text[:200]))
+    post = next((b["input"] for b in r.json()["content"] if b.get("type") == "tool_use"), None)
+    if not post or any(not ((post.get(l) or {}).get("title") and (post.get(l) or {}).get("body")) for l in langs):
+        raise RuntimeError("ИИ вернул неполный пост")
+    parts = ["%s <b>%s</b>\n%s" % (FLAGS[l], html.escape(post[l]["title"].strip()),
+                                    html.escape(post[l]["body"].strip())) for l in langs]
+    head = slot.get("header")
+    text = "\n\n".join(([html.escape(head)] if head else []) + parts)
+    if slot.get("hashtags"):
+        text += "\n\n" + html.escape(slot["hashtags"])
+    if ch.get("footer"):
+        text += "\n\n<i>%s</i>" % html.escape(ch["footer"])
+    if publish(ch["chat_id"], text, None, ch.get("default_image")):
+        meta_set(db, key, idx + 1)
+        remember_post(db, rkey, post[langs[0]]["title"])
+        log.info("[%s] рубрика %s: %s", ch["name"], kind, topic)
+        return True
+    return False
+
+
+def process_schedule(db, cfg, ch):
+    """Публикует не больше одной рубрики за проверку; каждая рубрика выходит один раз в день в своё время."""
+    langs = ch.get("languages") or cfg.get("languages") or ["ru"]
+    now = datetime.now(ZoneInfo(cfg.get("timezone", "Asia/Tashkent")))
+    for slot in ch.get("schedule") or []:
+        hh, mm = map(int, str(slot["time"]).split(":"))
+        t = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if slot.get("days") and now.isoweekday() not in slot["days"]:
+            continue
+        if now < t or now > t + timedelta(hours=3):
+            continue
+        key = "slot:%s:%s:%s:%s" % (ch["name"], now.strftime("%Y-%m-%d"), slot["time"], slot["kind"])
+        if meta_get(db, key):
+            continue
+        try:
+            ok = post_rates(db, ch) if slot["kind"] == "rates" else gen_post(db, ch, slot, langs)
+        except Exception as ex:
+            log.warning("[%s] рубрика %s не вышла: %s", ch["name"], slot["kind"], ex)
+            ok = False
+        if ok:
+            meta_set(db, key, "1")
+        return ok
+    return False
 
 
 def main():
@@ -365,6 +524,8 @@ def main():
         else:
             for ch in cfg["channels"]:
                 try:
+                    if ch.get("schedule"):
+                        process_schedule(db, cfg, ch)
                     process_channel(db, cfg, ch)
                 except Exception:
                     log.exception("Ошибка в канале %s", ch.get("name"))

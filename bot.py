@@ -409,6 +409,10 @@ def meta_set(db, key, val):
     db.commit()
 
 
+def cards_num(v):
+    return "{:,.0f}".format(v).replace(",", " ")
+
+
 def fmt_num(x):
     return "{:,.2f}".format(x).replace(",", " ").replace(".", ",")
 
@@ -422,18 +426,22 @@ def post_rates(db, ch, remember=True):
     if remember and meta_get(db, "rates_date:" + ch["name"]) == date:
         log.info("[%s] курсы на %s уже публиковались", ch["name"], date)
         return True
+    def chg(d):
+        diff = float(d.get("Diff") or 0)
+        return ("🔺 +" if diff > 0 else ("🔻 −" if diff < 0 else "▫️ ")) + fmt_num(abs(diff))
+
+    usd = float(data["USD"]["Rate"])
     rows = []
-    for code, flag in (("USD", "🇺🇸"), ("EUR", "🇪🇺"), ("RUB", "🇷🇺"), ("KZT", "🇰🇿"), ("CNY", "🇨🇳")):
+    for code, flag in (("EUR", "🇪🇺"), ("RUB", "🇷🇺"), ("KZT", "🇰🇿"), ("CNY", "🇨🇳")):
         d = data.get(code)
-        if not d:
-            continue
-        rate, diff = float(d["Rate"]), float(d.get("Diff") or 0)
-        arrow = "🔺 +" if diff > 0 else ("🔻 −" if diff < 0 else "▫️ ")
-        rows.append("%s <b>%s</b>: %s  %s%s" % (flag, code, fmt_num(rate), arrow, fmt_num(abs(diff))))
-    text = ("💱 <b>Valyuta kursi — %s</b>\nMarkaziy bank rasmiy kursi, so‘mda:\n\n%s\n\n"
-            "🇷🇺 Официальный курс Центробанка на %s, в сумах. Стрелка показывает изменение к прошлому курсу.\n\n"
-            '🔗 <a href="https://cbu.uz/uz/arkhiv-kursov-valyut/">Manba: cbu.uz</a>\n#valyuta #kurs'
-            % (date, "\n".join(rows), date))
+        if d:
+            rows.append("%s %s: <b>%s</b>  %s" % (flag, code, fmt_num(float(d["Rate"])), chg(d)))
+    text = ("💵 <b>Dollar bugun: %s so‘m</b>  %s\n\n%s\n\n"
+            "🧮 100 dollar = <b>%s so‘m</b>\n\n"
+            "🇷🇺 Курс ЦБ на %s: доллар %s (%s к прошлому курсу). 100 долларов = %s сум.\n\n"
+            '🔗 <a href="https://cbu.uz/uz/arkhiv-kursov-valyut/">Manba: cbu.uz</a> · %s\n#valyuta #kurs'
+            % (fmt_num(usd), chg(data["USD"]), "\n".join(rows), cards_num(usd * 100),
+               date, fmt_num(usd), chg(data["USD"]).split(" ", 1)[1], cards_num(usd * 100), date))
     if publish(ch["chat_id"], text, None, ch.get("default_image")):
         if remember:
             meta_set(db, "rates_date:" + ch["name"], date)
@@ -529,17 +537,33 @@ def post_bank_rates(db, ch, cur):
         return ", ".join(ns[:3]) + (" va boshqalar" if len(ns) > 3 else "")
 
     n = cards.num
-    cap = "%s <b>Banklarda %s kursi — %s</b>\n\n" % (info["emoji"], info["uz"], date_lines[0])
-    if best_buy:
-        cap += "🟢 Eng qimmat sotib oladi: <b>%s</b> — %s\n" % (n(best_buy), html.escape(names(best_buy, 1)))
+    amount = 10000 if cur == "rub" else 100
+    unit = {"usd": "dollar", "eur": "yevro", "rub": "rubl"}[cur]
+    low = {"usd": 0.985, "eur": 0.93, "rub": 0.75}[cur]   # отсекаем явно нерыночные котировки
+    okb = [b for _, b, _ in rows if b and cb * low <= b <= cb * 1.02]
+    unit_ru = {"usd": "долларов", "eur": "евро", "rub": "рублей"}[cur]
+    diff = (max(okb) - min(okb)) * amount if len(okb) >= 3 else 0
+    buy_uz = "💰 Eng qimmatga sotish — <b>%s so‘m</b>: %s" % (n(best_buy), html.escape(names(best_buy, 1))) if best_buy else ""
+    sell_uz = "🛒 Eng arzon sotib olish — <b>%s so‘m</b>: %s" % (n(best_sell), html.escape(names(best_sell, 2))) if best_sell else ""
+    # рубли люди чаще продают (переводы из России), доллар и евро — покупают
+    first, second = (buy_uz, sell_uz) if cur == "rub" else (sell_uz, buy_uz)
+    head = re.sub(r"^\S+ ", "", re.sub(r"</?b>", "", first.split(":")[0])) if first else "Banklarda %s kursi" % info["uz"]
+    head = head[:1].lower() + head[1:]
+    cap = "%s <b>%s: %s</b>\n🏦 %s\n\n" % (info["emoji"], info["uz"].capitalize(), head, first.split(": ", 1)[1] if first else "")
+    if second:
+        cap += second + "\n"
+    if diff:
+        cap += "🧮 %s %s sotsangiz, banklar orasidagi farq — <b>%s so‘mgacha</b>.\n" % (n(amount), unit, n(diff))
+    cap += "📊 Barcha banklar — rasmda.\n\n🇷🇺 %s в банках" % {"usd": "Доллар", "eur": "Евро", "rub": "Рубль"}[cur]
     if best_sell:
-        cap += "🟢 Eng arzon sotadi: <b>%s</b> — %s\n" % (n(best_sell), html.escape(names(best_sell, 2)))
-    cap += ("🏛 Markaziy bank kursi: %s\n\n"
-            "🇷🇺 Курс %s в банках: кто дороже всех покупает и дешевле всех продаёт — выделено зелёным. "
-            "Курсы справочные, в отделении могут отличаться.\n\n"
-            "ℹ️ Kurslar ma’lumot uchun, bank bo‘limida farq qilishi mumkin.\n"
-            '🔗 <a href="https://www.spot.uz/ru/currency/%s/">Manba: spot.uz</a>, yangilangan %s %s\n%s #kurs'
-            % (fmt_num(cb), info["ru"], cur, date_lines[0], date_lines[1], info["tag"]))
+        cap += ": дешевле всего купить — %s" % n(best_sell)
+    if best_buy:
+        cap += ", дороже всего продать — %s" % n(best_buy)
+    if diff:
+        cap += ". Если продаёте %s %s, разница между банками — до %s сум" % (n(amount), unit_ru, n(diff))
+    cap += (". Курс ЦБ: %s.\n\nℹ️ Kurslar ma’lumot uchun · курсы справочные\n"
+            '🔗 <a href="https://www.spot.uz/ru/currency/%s/">Manba: spot.uz</a> · %s %s\n%s #kurs'
+            % (fmt_num(cb), cur, date_lines[0], date_lines[1], info["tag"]))
     ok = tg_album(ch["chat_id"], paths, cap)
     if ok:
         log.info("[%s] опубликованы курсы банков: %s (%d банков)", ch["name"], cur, len(rows))
@@ -707,20 +731,21 @@ def post_crypto(db, ch):
              and c.get("current_price")][:5]
     if len(coins) < 5:
         raise RuntimeError("мало данных по криптовалютам")
-    rows = []
-    for i, c in enumerate(coins, 1):
-        ch24 = float(c.get("price_change_percentage_24h") or 0)
-        arrow = "🔺 +" if ch24 > 0 else ("🔻 −" if ch24 < 0 else "▫️ ")
-        rows.append("%d. <b>%s</b> (%s): $%s  %s%s%%" % (
-            i, html.escape(c["name"]), html.escape(c["symbol"].upper()), fmt_usd(float(c["current_price"])),
-            arrow, ("%.1f" % abs(ch24)).replace(".", ",")))
+    def pct(c):
+        v = float(c.get("price_change_percentage_24h") or 0)
+        return ("🔺 +" if v > 0 else ("🔻 −" if v < 0 else "▫️ ")) + ("%.1f" % abs(v)).replace(".", ",") + "%"
+
+    rows = ["%d. %s (%s): <b>$%s</b>  %s" % (i, html.escape(c["name"]), html.escape(c["symbol"].upper()),
+                                            fmt_usd(float(c["current_price"])), pct(c))
+            for i, c in enumerate(coins[1:], 2)]
+    top = coins[0]
     now = datetime.now(ZoneInfo("Asia/Tashkent")).strftime("%d.%m.%Y %H:%M")
-    text = ("🪙 <b>Kriptovalyutalar — top 5</b>\nNarxi AQSh dollarida, o‘zgarish 24 soat ichida:\n\n%s\n\n"
-            "🇷🇺 Топ-5 криптовалют по капитализации: цена в долларах США и изменение за 24 часа. Данные на %s.\n\n"
-            "⚠️ Kriptovalyuta narxi keskin o‘zgaradi, pulni yo‘qotish xavfi yuqori · "
-            "Цена криптовалют резко меняется, риск потерять деньги высокий.\n\n"
-            '🔗 <a href="https://www.coingecko.com/">Manba: CoinGecko</a>\n#kripto #bitcoin'
-            % ("\n".join(rows), now))
+    text = ("🪙 <b>%s: $%s</b>  %s (24 soat)\n\n%s\n\n"
+            "⚠️ Narx keskin o‘zgaradi — pulni yo‘qotish xavfi yuqori.\n\n"
+            "🇷🇺 %s: $%s (%s за сутки). Ниже — остальные из топ-5 по капитализации, цены в долларах. Риск высокий.\n\n"
+            '🔗 <a href="https://www.coingecko.com/">Manba: CoinGecko</a> · %s\n#kripto #bitcoin'
+            % (html.escape(top["name"]), fmt_usd(float(top["current_price"])), pct(top), "\n".join(rows),
+               html.escape(top["name"]), fmt_usd(float(top["current_price"])), pct(top).split(" ", 1)[1], now))
     if ch.get("footer"):
         text += "\n\n<i>%s</i>" % html.escape(ch["footer"])
     ok = publish(ch["chat_id"], text, None, ch.get("default_image"))
@@ -734,6 +759,9 @@ GEN_PROMPT = """Ты автор Telegram-канала «{channel}» о личн�
 
 Требования:
 - языки: {langs}; на каждом языке заголовок до 70 знаков и текст до {limit} знаков;
+- заголовок — вопрос или цифра, которая цепляет («1 mln so‘m bir yilda qanchaga “eriydi”?»), без кликбейта;
+- текст короткий и плотный: никаких вступлений, сразу суть; последняя фраза — практический вывод в одну строку,
+  начни её со слова «Xulosa:» в узбекском тексте и «Вывод:» в русском;
 - очень простой язык, без терминов; если термин нужен, объясни его в скобках;
 - один конкретный пример с условными круглыми числами в сумах, расчёт должен быть арифметически верным;
 - не называй конкретные банки, не обещай доход, не советуй, куда нести деньги;

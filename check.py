@@ -1,13 +1,19 @@
-"""Диагностика: вызов ИИ с принудительным инструментом. Ничего не публикует."""
-import os, requests
-key = os.environ.get("ANTHROPIC_API_KEY", "")
-block = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}}, "required": ["title", "body"]}
-tool = {"name": "post", "description": "Готовый пост", "input_schema": {"type": "object", "properties": {"uz": block, "ru": block}, "required": ["uz", "ru"]}}
-for model in ("claude-haiku-5-5", "claude-sonnet-5-5"):
-    for choice in ({"type": "tool", "name": "post"}, {"type": "any"}, {"type": "auto"}):
-        r = requests.post("https://api.anthropic.com/v1/messages",
-                          headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                          json={"model": model, "max_tokens": 2000, "tools": [tool], "tool_choice": choice,
-                                "messages": [{"role": "user", "content": "Напиши короткий пост про инфляцию на узбекском и русском. Верни через инструмент post."}]}, timeout=120)
-        kinds = [b.get("type") for b in r.json().get("content", [])] if r.ok else ""
-        print("CALL", model, choice["type"], r.status_code, kinds, "" if r.ok else r.text[:300].replace("\n", " "))
+"""Диагностика источников курсов банков. Ничего не публикует."""
+import re, requests
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"}
+for url in ("https://www.spot.uz/ru/currency/usd/", "https://www.spot.uz/ru/currency/rub/", "https://zamin.uz/ru/currency/",
+            "https://bank.uz/currency", "https://bank.uz/currency/dollar-ssha", "https://www.gazeta.uz/ru/currency/"):
+    try:
+        r = requests.get(url, headers=UA, timeout=25)
+        t = r.text
+        print("PAGE", r.status_code, len(t), url)
+        for kw in ("Asakabank", "Асака", "Xalq", "Халқ", "Agrobank", "Kapitalbank"):
+            i = t.find(kw)
+            if i >= 0:
+                print("  KW", kw, "|", re.sub(r"\s+", " ", t[max(0, i - 350): i + 450]))
+                break
+        print("  COUNTS", {k: t.count(k) for k in ("<tr", "bank", "Bank", "banki", "application/json", "__NEXT_DATA__", "api/")})
+        m = re.findall(r'https?://[^"\' ]*api[^"\' ]*', t)[:5]
+        print("  APIS", m)
+    except Exception as ex:
+        print("PAGE ERR", str(ex)[:100], url)

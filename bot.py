@@ -572,20 +572,32 @@ def post_gold(db, ch, force=False):
     os.makedirs("/tmp/cards", exist_ok=True)
     path = cards.draw_gold("/tmp/cards/gold.png", date, rows)
     n = cards.num
-    gap = sum((s_ - b) / s_ for _, s_, b in rows) / len(rows) * 100
-    lines = "\n".join("• <b>%d g</b> — sotish %s · qaytarib olish %s" % (g, n(s_), n(b)) for g, s_, b in rows)
-    cap = ("🥇 <b>Oltin quymalar narxi — %s</b>\nMarkaziy bank narxlari, so‘mda:\n\n%s\n\n"
-           "📌 Sotish va qaytarib olish narxi orasidagi farq — taxminan %s%%. Ya’ni quymani sotib olgan zahoti "
-           "qaytarib sotsangiz, shuncha yo‘qotasiz.\n\n"
-           "🇷🇺 Цены ЦБ на мерные золотые слитки: продажа и обратный выкуп (при целой упаковке). Разница около %s%%: "
-           "сразу после покупки слиток при продаже обратно стоит на столько дешевле.\n\n"
-           '🔗 <a href="%s">Manba: cbu.uz</a>\n#oltin #narx'
-           % (date, lines, ("%.1f" % gap).replace(".", ","), ("%.1f" % gap).replace(".", ","), url))
+    g0, s0, b0 = rows[0]                      # самый маленький слиток — на нём показываем пример
+    gram = round(rows[-1][1] / rows[-1][0] / 1000) * 1000
+    loss = s0 - b0
+    loss_pct = ("%.1f" % (loss / s0 * 100)).replace(".", ",")
+    need = ("%.1f" % (loss / b0 * 100)).replace(".", ",")
+    prev = meta_get(db, "gold_gram:" + ch["name"])
+    trend_uz = trend_ru = ""
+    if prev and int(prev) != gram:
+        d = gram - int(prev)
+        trend_uz = "\n%s Oldingi narxdan %s%s so‘m" % ("🔺" if d > 0 else "🔻", "+" if d > 0 else "−", n(abs(d)))
+        trend_ru = " (%s%s к прошлой цене)" % ("+" if d > 0 else "−", n(abs(d)))
+    cap = ("🥇 <b>Oltin bugun: 1 gramm ≈ %s so‘m</b>%s\n\n"
+           "🤔 %d grammlik quymani %s so‘mga olib, shu zahoti qaytarib sotsangiz — <b>%s so‘m</b> yo‘qotasiz (%s%%).\n"
+           "📈 Zarar qilmaslik uchun oltin narxi kamida <b>%s%%</b> o‘sishi kerak.\n"
+           "📊 Barcha quymalar narxi — rasmda.\n\n"
+           "🇷🇺 Золото сегодня: 1 грамм ≈ %s сум%s. Купили слиток %d г и сразу продали обратно — потеряли %s сум. "
+           "Чтобы выйти в ноль, цена должна вырасти минимум на %s%%. Все цены — на картинке.\n\n"
+           '🔗 <a href="%s">Manba: cbu.uz</a>, %s\n#oltin #narx'
+           % (n(gram), trend_uz, g0, n(s0), n(loss), loss_pct, need,
+              n(gram), trend_ru, g0, n(loss), need, url, date))
     if ch.get("footer"):
         cap += "\n\n<i>%s</i>" % html.escape(ch["footer"])
     ok = tg_album(ch["chat_id"], [path], cap)
     if ok:
         meta_set(db, "gold_date:" + ch["name"], date)
+        meta_set(db, "gold_gram:" + ch["name"], gram)
         log.info("[%s] опубликованы цены на золото на %s", ch["name"], date)
     return ok
 

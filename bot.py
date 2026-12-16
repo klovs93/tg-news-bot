@@ -141,15 +141,17 @@ PROMPT = """Ты редактор Telegram-канала «{channel}». Тема�
 
 Требования к посту на каждом языке:
 - первая строка: цепляющий заголовок до 70 знаков, без кликбейта и без вранья;
-- затем 2-3 коротких предложения: что случилось и почему это важно читателю;
-- всего не больше {limit} знаков на один язык;
+- затем body: 2-3 коротких предложения о том, что случилось;
+- всего не больше {limit} знаков на один язык;{why_rule}
 - только факты из новости, ничего не выдумывай; без хэштегов и без ссылок.
 
 Языки: {langs}.
 Также оцени интерес новости для аудитории канала от 1 до 10 ({score_hint}).
 {style}
 
-Верни результат через инструмент post (поля: score, emoji и по одному блоку title/body на каждый язык: {fields}).
+Также дай hashtags: 2-3 хештега по теме именно этой новости (название продукта, тип угрозы или технология), латиницей или кириллицей, одним словом без пробелов и без знака #.
+
+Верни результат через инструмент post (поля: score, emoji, hashtags и по одному блоку на каждый язык: {fields}).
 
 Новость:
 Заголовок: {title}
@@ -159,18 +161,23 @@ PROMPT = """Ты редактор Telegram-канала «{channel}». Тема�
 
 def ai_post(channel, entry, langs):
     text = strip_html(entry.get("summary", ""))[:2000]
-    limit = 380 if len(langs) > 1 else 650
+    why = bool(channel.get("why_line"))
+    limit = (300 if why else 380) if len(langs) > 1 else 650
     fields = ", ".join(langs)
     prompt = PROMPT.format(
         channel=channel["name"], topic=channel.get("topic", ""), limit=limit,
         langs=", ".join(LANG_NAMES[l] for l in langs), fields=fields,
         title=entry["title"], text=text or "(только заголовок)",
         score_hint=channel.get("score_hint") or "10 = крупный взлом, важная уязвимость, громкий релиз; 1 = реклама, вебинар, пресс-релиз",
+        why_rule=("\n- отдельно поле why: одна фраза до 110 знаков — почему это важно читателю или что ему стоит сделать (обновиться, проверить настройки и т.п.); только то, что следует из новости." if why else ""),
         style=("Особые требования этого канала: " + channel["style"]) if channel.get("style") else "",
     )
-    block = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
-             "required": ["title", "body"]}
-    props = {"score": {"type": "integer"}, "emoji": {"type": "string"}}
+    bprops = {"title": {"type": "string"}, "body": {"type": "string"}}
+    if why:
+        bprops["why"] = {"type": "string"}
+    block = {"type": "object", "properties": bprops, "required": list(bprops)}
+    props = {"score": {"type": "integer"}, "emoji": {"type": "string"},
+             "hashtags": {"type": "array", "items": {"type": "string"}}}
     props.update({l: block for l in langs})
     tool = {"name": "post", "description": "Готовый пост для канала",
             "input_schema": {"type": "object", "properties": props,
@@ -210,11 +217,20 @@ def build_text(post, entry, channel, langs):
             FLAGS[l] if len(present) > 1 else html.escape(post.get("emoji") or "📰"),
             html.escape(p.get("title", "").strip()),
         )
-        parts.append(head + "\n" + html.escape(p.get("body", "").strip()))
+        text = head + "\n" + html.escape(p.get("body", "").strip())
+        if (p.get("why") or "").strip():
+            text += "\n💡 <i>%s</i>" % html.escape(p["why"].strip())
+        parts.append(text)
     src = re.sub(r"^www\.", "", re.sub(r"^https?://([^/]+).*", r"\1", entry["link"]))
     tail = '🔗 <a href="%s">Источник: %s</a>' % (html.escape(entry["link"], quote=True), html.escape(src))
-    if channel.get("hashtags"):
-        tail += "\n" + html.escape(channel["hashtags"])
+    tags = []
+    for t in post.get("hashtags") or []:
+        t = re.sub(r"[^\w]", "", str(t))
+        if t and not t.isdigit() and ("#" + t) not in tags:
+            tags.append("#" + t)
+    tags = " ".join(tags[:3]) or channel.get("hashtags") or ""
+    if tags:
+        tail += "\n" + html.escape(tags)
     return "\n\n".join(parts + [tail])
 
 

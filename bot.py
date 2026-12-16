@@ -41,6 +41,8 @@ def db_open():
     db.execute("CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, ts TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, val TEXT)")
     db.execute("CREATE TABLE IF NOT EXISTS posted (channel TEXT, title TEXT, ts TEXT)")
+    db.execute("CREATE TABLE IF NOT EXISTS drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT, "
+               "text TEXT, title TEXT, status TEXT, ts TEXT)")
     return db
 
 
@@ -789,7 +791,7 @@ def gen_post(db, ch, slot, langs):
     prompt = GEN_PROMPT.format(
         channel=ch["name"], rubric=slot.get("rubric", kind), topic=topic,
         langs=", ".join(LANG_NAMES[l] for l in langs), limit=slot.get("limit", 400),
-        extra=("- " + slot["extra"] + "\n") if slot.get("extra") else "",
+        extra=(("- " + slot["extra"] + "\n") if slot.get("extra") else "") + live_data(slot),
         recent="\n".join("- " + t for t in recent_titles(db, rkey, 30)) or "- (пока ничего)")
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
@@ -810,12 +812,112 @@ def gen_post(db, ch, slot, langs):
         text += "\n\n" + html.escape(slot["hashtags"])
     if ch.get("footer"):
         text += "\n\n<i>%s</i>" % html.escape(ch["footer"])
+    if slot.get("approve"):
+        # пост не выходит сам: сначала черновик уходит владельцу на подтверждение
+        db.execute("INSERT INTO drafts (channel, text, title, status, ts) VALUES (?,?,?,?,?)",
+                   (ch["name"], text, post[langs[0]]["title"], "new", datetime.now(timezone.utc).isoformat()))
+        db.commit()
+        meta_set(db, key, idx + 1)
+        remember_post(db, rkey, post[langs[0]]["title"])
+        log.info("[%s] рубрика %s: черновик ждёт подтверждения: %s", ch["name"], kind, topic)
+        return True
     if publish(ch["chat_id"], text, None, ch.get("default_image")):
         meta_set(db, key, idx + 1)
         remember_post(db, rkey, post[langs[0]]["title"])
         log.info("[%s] рубрика %s: %s", ch["name"], kind, topic)
         return True
     return False
+
+
+def live_data(slot):
+    """Актуальные курсы для рубрик, где нужен пример расчёта на сегодняшних цифрах."""
+    if not slot.get("with_rates"):
+        return ""
+    try:
+        r = requests.get("https://cbu.uz/uz/arkhiv-kursov-valyut/json/", headers=UA, timeout=30)
+        data = {d["Ccy"]: float(d["Rate"]) for d in r.json()}
+        rows, _ = fetch_bank_rates("rub")
+        cb = data["RUB"]
+        buys = [b for _, b, _ in rows if b and cb * 0.75 <= b <= cb * 1.02]
+        line = ("Актуальные данные на сегодня (используй только как пример расчёта, другие цифры не выдумывай): "
+                "курс ЦБ — 1 рубль = %s сум, 1 тенге = %s сум, 1 доллар = %s сум" %
+                (fmt_num(cb), fmt_num(data["KZT"]), fmt_num(data["USD"])))
+        if buys:
+            line += "; банки покупают наличный рубль по курсу от %s до %s сум" % (cards_num(min(buys)), cards_num(max(buys)))
+        return "- " + line + ".\n"
+    except Exception as ex:
+        log.warning("актуальные курсы для рубрики не получены: %s", ex)
+        return ""
+
+
+def tg_call(method, payload):
+    if DRY_RUN:
+        log.info("[DRY_RUN] %s %s", method, str(payload)[:300])
+        return {}
+    try:
+        r = requests.post("https://api.telegram.org/bot%s/%s" % (BOT_TOKEN, method), json=payload, timeout=60)
+        if r.ok:
+            return r.json().get("result")
+        log.warning("Telegram %s: %s", method, r.text[:300])
+    except Exception as ex:
+        log.warning("Telegram %s: %s", method, ex)
+    return None
+
+
+def approvals(db, cfg):
+    """Черновики на подтверждение: рассылает их владельцу в личку и обрабатывает нажатия кнопок."""
+    owner_name = (cfg.get("owner_username") or "").lstrip("@").lower()
+    if not owner_name or (not BOT_TOKEN and not DRY_RUN):
+        return
+    chans = {c["name"]: c for c in cfg["channels"]}
+    offset = int(meta_get(db, "tg_offset") or 0)
+    updates = tg_call("getUpdates", {"offset": offset, "timeout": 0,
+                                     "allowed_updates": ["message", "callback_query"]}) or []
+    for u in updates:
+        offset = max(offset, u["update_id"] + 1)
+        msg, cb = u.get("message"), u.get("callback_query")
+        if msg and (msg.get("from", {}).get("username") or "").lower() == owner_name and msg.get("chat", {}).get("type") == "private":
+            meta_set(db, "owner_id", msg["chat"]["id"])
+            tg_call("sendMessage", {"chat_id": msg["chat"]["id"],
+                                    "text": "✅ Подключено. Сюда будут приходить черновики постов на подтверждение."})
+        elif cb and str(cb.get("from", {}).get("id")) == str(meta_get(db, "owner_id")):
+            action, _, did = (cb.get("data") or "").partition(":")
+            row = db.execute("SELECT channel, text, status FROM drafts WHERE id=?", (did,)).fetchone() if did.isdigit() else None
+            note = "Черновик не найден"
+            if row and row[2] == "sent":
+                ch = chans.get(row[0])
+                if action == "pub" and ch and publish(ch["chat_id"], row[1], None, ch.get("default_image")):
+                    db.execute("UPDATE drafts SET status='published' WHERE id=?", (did,))
+                    note = "✅ Опубликовано в " + str(ch["chat_id"])
+                elif action == "rej":
+                    db.execute("UPDATE drafts SET status='rejected' WHERE id=?", (did,))
+                    note = "❌ Отклонено, в канал не пойдёт"
+                else:
+                    note = "Не удалось опубликовать, попробуйте ещё раз"
+                db.commit()
+            elif row:
+                note = "Уже обработано: " + row[2]
+            tg_call("answerCallbackQuery", {"callback_query_id": cb["id"], "text": note[:190]})
+            m = cb.get("message") or {}
+            if m.get("chat") and row and row[2] == "sent":
+                tg_call("editMessageReplyMarkup", {"chat_id": m["chat"]["id"], "message_id": m["message_id"],
+                                                   "reply_markup": {"inline_keyboard": []}})
+                tg_call("sendMessage", {"chat_id": m["chat"]["id"], "text": note,
+                                        "reply_to_message_id": m["message_id"]})
+    if updates:
+        meta_set(db, "tg_offset", offset)
+    owner = meta_get(db, "owner_id")
+    if not owner:
+        return
+    for did, channel, text in db.execute("SELECT id, channel, text FROM drafts WHERE status='new'").fetchall():
+        res = tg_call("sendMessage", {
+            "chat_id": owner, "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
+            "text": "📝 <b>Черновик для канала «%s»</b>\n\n%s" % (html.escape(channel), text),
+            "reply_markup": {"inline_keyboard": [[{"text": "✅ Опубликовать", "callback_data": "pub:%d" % did},
+                                                  {"text": "❌ Отклонить", "callback_data": "rej:%d" % did}]]}})
+        if res is not None:
+            db.execute("UPDATE drafts SET status='sent' WHERE id=?", (did,))
+            db.commit()
 
 
 def process_schedule(db, cfg, ch):
@@ -911,6 +1013,10 @@ def main():
                 log.info("Режим наполнения до %s", burst["until"])
         except Exception as ex:
             log.warning("burst игнорируется: %s", ex)
+        try:
+            approvals(db, cfg)
+        except Exception:
+            log.exception("Ошибка обработки подтверждений")
         for ch in cfg["channels"]:
             try:
                 run_now(db, cfg, ch)

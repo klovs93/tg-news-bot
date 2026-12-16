@@ -1,17 +1,17 @@
-"""Диагностика источника курсов банков (spot.uz). Ничего не публикует."""
+"""Диагностика источника цен на золотые слитки (cbu.uz). Ничего не публикует."""
 import re, html, requests
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"}
-t = requests.get("https://www.spot.uz/ru/currency/usd/", headers=UA, timeout=25).text
-pos = [m.start() for m in re.finditer(r"<table", t)]
-print("TABLES", len(pos))
-for n, p in enumerate(pos):
-    end = t.find("</table>", p)
-    block = t[p:end]
-    rows = re.findall(r'<td class="bank-name">(.*?)</td>\s*<td class="sale value">(.*?)</td>\s*<td class="purchase value">(.*?)</td>', block, re.S)
-    before = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t[max(0, p - 700):p]))[-260:]
-    attrs = t[p:p + 200].split(">")[0]
-    print("TABLE", n, "rows", len(rows), "| attrs:", attrs, "| before:", before)
-    print("  ROWS", [(html.unescape(re.sub(r"<[^>]+>", "", a)).strip(), html.unescape(b).replace("\xa0", " "), html.unescape(c).replace("\xa0", " ")) for a, b, c in rows])
-for kw in ("Обновлено", "обновл", "data-currency", "currency-tab", "tab-pane"):
-    for m in list(re.finditer(kw, t))[:3]:
-        print("KW", kw, "|", re.sub(r"\s+", " ", t[max(0, m.start() - 150): m.start() + 250]))
+r = requests.get("https://cbu.uz/uz/banknotes-coins/gold-bars/prices/", headers=UA, timeout=30)
+t = r.text
+print("PAGE", r.status_code, len(t))
+i = t.find("Sotish narxi")
+print("AROUND", re.sub(r"\s+", " ", t[max(0, i - 1500): i + 300]))
+for n, m in enumerate(re.finditer(r"<table.*?</table>", t, re.S)):
+    block = m.group(0)
+    rows = [[html.unescape(re.sub(r"<[^>]+>", " ", c)).strip() for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, re.S)]
+            for row in re.findall(r"<tr.*?</tr>", block, re.S)]
+    print("TABLE", n, len(rows), "attrs:", block[:160].split(">")[0])
+    for row in rows[:14]:
+        print("  ROW", [re.sub(r"\s+", " ", c) for c in row])
+for m in list(re.finditer(r"\d{2}\.\d{2}\.\d{4}", t))[:6]:
+    print("DATE", re.sub(r"\s+", " ", t[max(0, m.start() - 120): m.start() + 60]))

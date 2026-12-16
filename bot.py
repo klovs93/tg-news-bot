@@ -321,6 +321,13 @@ def main():
     while True:
         with open(CONFIG_PATH, encoding="utf-8") as f:
             cfg = yaml.safe_load(f)  # конфиг перечитывается каждый цикл
+        burst = cfg.get("burst") or {}
+        try:  # временный режим быстрого наполнения: действует до burst.until, потом отключается сам
+            if burst.get("until") and datetime.now(timezone.utc) < datetime.fromisoformat(str(burst["until"])):
+                cfg.update({k: v for k, v in burst.items() if k != "until"})
+                log.info("Режим наполнения до %s", burst["until"])
+        except Exception as ex:
+            log.warning("burst игнорируется: %s", ex)
         if in_quiet_hours(cfg):
             log.info("Тихие часы, публикаций нет")
         else:

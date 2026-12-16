@@ -8,6 +8,13 @@ languages: [ru, uz]         # языки поста: [ru], [uz] или [ru, uz]
 timezone: Asia/Tashkent
 quiet_hours: {from: 23, to: 7}   # ночью не публикуем; удалите строку, чтобы постить круглосуточно
 
+# Временное быстрое наполнение каналов: до указанного времени действуют эти значения, потом бот сам вернётся к обычным.
+burst:
+  until: "2026-12-16T17:35:00+05:00"
+  posts_per_cycle: 3
+  max_candidates_per_cycle: 12
+  max_age_hours: 72
+
 channels:
 #  - name: "ИТ новости"
 #    chat_id: "@your_it_channel"          # @username канала или числовой id (-100...)

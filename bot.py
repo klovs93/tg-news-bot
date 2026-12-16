@@ -502,8 +502,8 @@ def gen_post(db, ch, slot, langs):
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": AI_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
-        json={"model": slot.get("model") or AI_MODEL, "max_tokens": 2000, "tools": [tool],
-              "tool_choice": {"type": "tool", "name": "post"},
+        json={"model": slot.get("model") or AI_MODEL, "max_tokens": 3000, "tools": [tool],
+              "tool_choice": {"type": "auto"},  # сильные модели не принимают принудительный выбор инструмента
               "messages": [{"role": "user", "content": prompt}]}, timeout=120)
     if not r.ok:
         raise RuntimeError("API %s: %s" % (r.status_code, r.text[:200]))

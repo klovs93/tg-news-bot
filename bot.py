@@ -1032,6 +1032,10 @@ def main():
                     process_channel(db, cfg, ch)
                 except Exception:
                     log.exception("Ошибка в канале %s", ch.get("name"))
+        try:
+            approvals(db, cfg)   # второй проход: сразу отправить владельцу черновики, созданные в этом цикле
+        except Exception:
+            log.exception("Ошибка обработки подтверждений")
         db.execute("DELETE FROM seen WHERE ts < ?",
                    ((datetime.now(timezone.utc) - timedelta(days=30)).isoformat(),))
         db.commit()

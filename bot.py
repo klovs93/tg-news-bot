@@ -546,6 +546,50 @@ def post_bank_rates(db, ch, cur):
     return ok
 
 
+def post_gold(db, ch, force=False):
+    """Цены ЦБ на мерные золотые слитки (cbu.uz): продажа и обратный выкуп."""
+    import cards
+    BR = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36"}
+    url = "https://cbu.uz/uz/banknotes-coins/gold-bars/prices/"
+    t = requests.get(url, headers=BR, timeout=30).text
+    m = re.search(r"<b>(\d{2}\.\d{2}\.\d{4})</b>\s*<br>\s*(<table.*?</table>)", t, re.S)
+    if not m:
+        raise RuntimeError("на странице цен на золото изменилась разметка")
+    date, rows = m.group(1), []
+    for row in re.findall(r"<tr.*?</tr>", m.group(2), re.S):
+        cells = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", c))).strip()
+                 for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        g = re.match(r"(\d+)\s*gramm", cells[0]) if cells else None
+        if g and len(cells) >= 3:
+            sale, buy = (int(re.sub(r"\D", "", x) or 0) for x in cells[1:3])
+            if sale and buy:
+                rows.append((int(g.group(1)), sale, buy))
+    if len(rows) < 3:
+        raise RuntimeError("не удалось разобрать таблицу цен на золото")
+    if not force and meta_get(db, "gold_date:" + ch["name"]) == date:
+        log.info("[%s] цены на золото на %s уже публиковались", ch["name"], date)
+        return True
+    os.makedirs("/tmp/cards", exist_ok=True)
+    path = cards.draw_gold("/tmp/cards/gold.png", date, rows)
+    n = cards.num
+    gap = sum((s_ - b) / s_ for _, s_, b in rows) / len(rows) * 100
+    lines = "\n".join("• <b>%d g</b> — sotish %s · qaytarib olish %s" % (g, n(s_), n(b)) for g, s_, b in rows)
+    cap = ("🥇 <b>Oltin quymalar narxi — %s</b>\nMarkaziy bank narxlari, so‘mda:\n\n%s\n\n"
+           "📌 Sotish va qaytarib olish narxi orasidagi farq — taxminan %s%%. Ya’ni quymani sotib olgan zahoti "
+           "qaytarib sotsangiz, shuncha yo‘qotasiz.\n\n"
+           "🇷🇺 Цены ЦБ на мерные золотые слитки: продажа и обратный выкуп (при целой упаковке). Разница около %s%%: "
+           "сразу после покупки слиток при продаже обратно стоит на столько дешевле.\n\n"
+           '🔗 <a href="%s">Manba: cbu.uz</a>\n#oltin #narx'
+           % (date, lines, ("%.1f" % gap).replace(".", ","), ("%.1f" % gap).replace(".", ","), url))
+    if ch.get("footer"):
+        cap += "\n\n<i>%s</i>" % html.escape(ch["footer"])
+    ok = tg_album(ch["chat_id"], [path], cap)
+    if ok:
+        meta_set(db, "gold_date:" + ch["name"], date)
+        log.info("[%s] опубликованы цены на золото на %s", ch["name"], date)
+    return ok
+
+
 STABLE = {"usdt", "usdc", "dai", "busd", "fdusd", "usde", "usds", "tusd", "pyusd", "usd1", "usdd", "frax"}
 
 
@@ -678,6 +722,8 @@ def process_schedule(db, cfg, ch):
                 ok = post_bank_rates(db, ch, slot["kind"][5:])
             elif slot["kind"] == "fact":
                 ok = post_fact(db, ch)
+            elif slot["kind"] == "gold":
+                ok = post_gold(db, ch)
             else:
                 ok = gen_post(db, ch, slot, langs)
         except Exception as ex:
@@ -709,6 +755,8 @@ def run_now(db, cfg, ch):
                 post_bank_rates(db, ch, kind[5:])
             elif kind == "fact":
                 post_fact(db, ch)
+            elif kind == "gold":
+                post_gold(db, ch, force=True)
             elif kind == "news":
                 process_channel(db, cfg, ch)
             else:

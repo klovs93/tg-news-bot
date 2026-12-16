@@ -176,3 +176,54 @@ def draw_fact(path, fact_uz, fact_ru, handle="@pulvabankuz"):
     w = c.text_extents(handle)[4]; c.move_to((W - w) / 2, H - 50); c.show_text(handle)
     s.write_to_png(path)
     return path
+
+
+def draw_gold(path, date, rows, handle="@pulvabankuz"):
+    """Карточка цен на золотые слитки ЦБ. rows: [(вес_г, продажа, выкуп)]."""
+    import cairocffi as cairo
+    GOLD = (1.0, 0.80, 0.30)
+    W, rh, top = 1080, 96, 360
+    H = top + rh * len(rows) + 190
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    c = cairo.Context(s)
+    c.set_source_rgb(0.085, 0.065, 0.035); c.paint()
+    g = cairo.LinearGradient(0, 0, W, 220)
+    g.add_color_stop_rgb(0, 0.42, 0.29, 0.06); g.add_color_stop_rgb(1, 0.16, 0.11, 0.04)
+    c.set_source(g); c.rectangle(0, 0, W, 220); c.fill()
+
+    def rrect(x, y, w, h, r):
+        c.new_sub_path()
+        c.arc(x + w - r, y + r, r, -math.pi / 2, 0); c.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        c.arc(x + r, y + h - r, r, math.pi / 2, math.pi); c.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        c.close_path()
+
+    def text(t, x, y, size, color, bold=False, align="l"):
+        c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+        c.set_font_size(size)
+        w = c.text_extents(t)[4]
+        x = x - w if align == "r" else (x - w / 2 if align == "c" else x)
+        c.set_source_rgb(*color); c.move_to(x, y); c.show_text(t)
+
+    # значок слитка
+    c.set_source_rgb(*GOLD)
+    c.move_to(62, 140); c.line_to(86, 76); c.line_to(134, 76); c.line_to(158, 140); c.close_path(); c.fill()
+    c.set_source_rgba(1, 1, 1, 0.35); c.move_to(92, 88); c.line_to(128, 88); c.line_to(132, 100); c.line_to(88, 100); c.close_path(); c.fill()
+    text("Oltin quymalar narxi", 190, 100, 44, (1, 1, 1), True)
+    text("Цены на золотые слитки · Markaziy bank", 190, 150, 26, (0.85, 0.78, 0.62))
+    rrect(W - 250, 58, 210, 100, 18); c.set_source_rgba(1, 1, 1, 0.09); c.fill()
+    text(date, W - 145, 120, 30, GOLD, True, "c")
+    text("OG‘IRLIGI", 70, 300, 21, (0.75, 0.68, 0.52), True)
+    text("SOTISH · ПРОДАЖА", 640, 300, 21, (0.75, 0.68, 0.52), True, "r")
+    text("QAYTARIB OLISH · ВЫКУП", W - 60, 300, 21, (0.75, 0.68, 0.52), True, "r")
+    text("so‘mda · в сумах; выкуп при целой упаковке", 70, 334, 20, (0.6, 0.55, 0.43))
+    y = top
+    for i, (grams, sale, buy) in enumerate(rows):
+        c.set_source_rgb(*((0.135, 0.105, 0.055) if i % 2 == 0 else (0.11, 0.085, 0.045))); rrect(40, y + 5, W - 80, rh - 10, 16); c.fill()
+        text("%g g" % grams, 70, y + rh / 2 + 14, 40, GOLD, True)
+        text(num(sale), 640, y + rh / 2 + 13, 38, (1, 1, 1), True, "r")
+        text(num(buy), W - 60, y + rh / 2 + 13, 38, (0.86, 0.82, 0.72), True, "r")
+        y += rh
+    text("999,9 proba · quymalar tijorat banklari orqali sotiladi", W / 2, y + 60, 23, (0.75, 0.68, 0.52), False, "c")
+    text(handle, W / 2, H - 36, 26, (0.75, 0.68, 0.52), True, "c")
+    s.write_to_png(path)
+    return path

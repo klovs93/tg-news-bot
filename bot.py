@@ -388,13 +388,13 @@ def fmt_num(x):
     return ("%.2f" % x).replace(".", ",")
 
 
-def post_rates(db, ch):
+def post_rates(db, ch, remember=True):
     """Официальные курсы Центробанка Узбекистана (cbu.uz)."""
     r = requests.get("https://cbu.uz/uz/arkhiv-kursov-valyut/json/", headers=UA, timeout=30)
     r.raise_for_status()
     data = {d["Ccy"]: d for d in r.json()}
     date = data["USD"]["Date"]
-    if meta_get(db, "rates_date:" + ch["name"]) == date:
+    if remember and meta_get(db, "rates_date:" + ch["name"]) == date:
         log.info("[%s] курсы на %s уже публиковались", ch["name"], date)
         return True
     rows = []
@@ -410,10 +410,59 @@ def post_rates(db, ch):
             '🔗 <a href="https://cbu.uz/uz/arkhiv-kursov-valyut/">Manba: cbu.uz</a>\n#valyuta #kurs'
             % (date, "\n".join(rows), date))
     if publish(ch["chat_id"], text, None, ch.get("default_image")):
-        meta_set(db, "rates_date:" + ch["name"], date)
+        if remember:
+            meta_set(db, "rates_date:" + ch["name"], date)
         log.info("[%s] опубликованы курсы на %s", ch["name"], date)
         return True
     return False
+
+
+STABLE = {"usdt", "usdc", "dai", "busd", "fdusd", "usde", "usds", "tusd", "pyusd", "usd1", "usdd", "frax"}
+
+
+def fmt_usd(x):
+    if x >= 1000:
+        return "{:,.0f}".format(x).replace(",", " ")
+    return ("%.2f" % x if x >= 1 else "%.4f" % x).replace(".", ",")
+
+
+def post_crypto(db, ch):
+    """Топ-5 криптовалют по капитализации (без стейблкоинов и «обёрнутых» монет), данные CoinGecko."""
+    url = ("https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc"
+           "&per_page=25&page=1&price_change_percentage=24h")
+    r = None
+    for attempt in range(3):
+        r = requests.get(url, headers=UA, timeout=30)
+        if r.status_code != 429:
+            break
+        time.sleep(20)
+    r.raise_for_status()
+    coins = [c for c in r.json()
+             if c.get("symbol", "").lower() not in STABLE
+             and not re.search(r"wrapped|staked|bridged", (c.get("name") or "") + " " + (c.get("id") or ""), re.I)
+             and c.get("current_price")][:5]
+    if len(coins) < 5:
+        raise RuntimeError("мало данных по криптовалютам")
+    rows = []
+    for i, c in enumerate(coins, 1):
+        ch24 = float(c.get("price_change_percentage_24h") or 0)
+        arrow = "🔺 +" if ch24 > 0 else ("🔻 −" if ch24 < 0 else "▫️ ")
+        rows.append("%d. <b>%s</b> (%s): $%s  %s%s%%" % (
+            i, html.escape(c["name"]), html.escape(c["symbol"].upper()), fmt_usd(float(c["current_price"])),
+            arrow, ("%.1f" % abs(ch24)).replace(".", ",")))
+    now = datetime.now(ZoneInfo("Asia/Tashkent")).strftime("%d.%m.%Y %H:%M")
+    text = ("🪙 <b>Kriptovalyutalar — top 5</b>\nNarxi AQSh dollarida, o‘zgarish 24 soat ichida:\n\n%s\n\n"
+            "🇷🇺 Топ-5 криптовалют по капитализации: цена в долларах США и изменение за 24 часа. Данные на %s.\n\n"
+            "⚠️ Kriptovalyuta narxi keskin o‘zgaradi, pulni yo‘qotish xavfi yuqori · "
+            "Цена криптовалют резко меняется, риск потерять деньги высокий.\n\n"
+            '🔗 <a href="https://www.coingecko.com/">Manba: CoinGecko</a>\n#kripto #bitcoin'
+            % ("\n".join(rows), now))
+    if ch.get("footer"):
+        text += "\n\n<i>%s</i>" % html.escape(ch["footer"])
+    ok = publish(ch["chat_id"], text, None, ch.get("default_image"))
+    if ok:
+        log.info("[%s] опубликованы курсы криптовалют", ch["name"])
+    return ok
 
 
 GEN_PROMPT = """Ты автор Telegram-канала «{channel}» о личных финансах для обычных людей в Узбекистане.
@@ -492,7 +541,12 @@ def process_schedule(db, cfg, ch):
         if meta_get(db, key):
             continue
         try:
-            ok = post_rates(db, ch) if slot["kind"] == "rates" else gen_post(db, ch, slot, langs)
+            if slot["kind"] == "rates":
+                ok = post_rates(db, ch)
+            elif slot["kind"] == "crypto":
+                ok = post_crypto(db, ch)
+            else:
+                ok = gen_post(db, ch, slot, langs)
         except Exception as ex:
             log.warning("[%s] рубрика %s не вышла: %s", ch["name"], slot["kind"], ex)
             ok = False
@@ -500,6 +554,32 @@ def process_schedule(db, cfg, ch):
             meta_set(db, key, "1")
         return ok
     return False
+
+
+def run_now(db, cfg, ch):
+    """Разовая публикация рубрик вне расписания (для проверки): channel.run_now = {id, kinds}."""
+    rn = ch.get("run_now") or {}
+    if not rn.get("id"):
+        return
+    key = "runnow:%s:%s" % (ch["name"], rn["id"])
+    if meta_get(db, key):
+        return
+    meta_set(db, key, "1")  # отмечаем сразу, чтобы при сбое не повторять публикацию
+    langs = ch.get("languages") or cfg.get("languages") or ["ru"]
+    for kind in rn.get("kinds") or []:
+        try:
+            if kind == "rates":
+                post_rates(db, ch, remember=False)
+            elif kind == "crypto":
+                post_crypto(db, ch)
+            elif kind == "news":
+                process_channel(db, cfg, ch)
+            else:
+                slot = next(s for s in ch.get("schedule") or [] if s["kind"] == kind)
+                gen_post(db, ch, slot, langs)
+        except Exception as ex:
+            log.warning("[%s] run_now %s не вышло: %s", ch["name"], kind, ex)
+        time.sleep(2)
 
 
 def main():
@@ -519,6 +599,11 @@ def main():
                 log.info("Режим наполнения до %s", burst["until"])
         except Exception as ex:
             log.warning("burst игнорируется: %s", ex)
+        for ch in cfg["channels"]:
+            try:
+                run_now(db, cfg, ch)
+            except Exception:
+                log.exception("Ошибка run_now в канале %s", ch.get("name"))
         if in_quiet_hours(cfg):
             log.info("Тихие часы, публикаций нет")
         else:

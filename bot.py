@@ -148,8 +148,7 @@ PROMPT = """Ты редактор Telegram-канала «{channel}». Тема�
 Языки: {langs}.
 Также оцени интерес новости для аудитории канала от 1 до 10 (10 = крупный взлом, важная уязвимость, громкий релиз; 1 = реклама, вебинар, пресс-релиз).
 
-Ответь ТОЛЬКО JSON без пояснений:
-{{"score": <число>, "emoji": "<один эмодзи по теме>", {fields}}}
+Верни результат через инструмент post (поля: score, emoji и по одному блоку title/body на каждый язык: {fields}).
 
 Новость:
 Заголовок: {title}
@@ -160,26 +159,34 @@ PROMPT = """Ты редактор Telegram-канала «{channel}». Тема�
 def ai_post(channel, entry, langs):
     text = strip_html(entry.get("summary", ""))[:2000]
     limit = 380 if len(langs) > 1 else 650
-    fields = ", ".join(
-        '"%s": {"title": "...", "body": "..."}' % l for l in langs
-    )
+    fields = ", ".join(langs)
     prompt = PROMPT.format(
         channel=channel["name"], topic=channel.get("topic", ""), limit=limit,
         langs=", ".join(LANG_NAMES[l] for l in langs), fields=fields,
         title=entry["title"], text=text or "(только заголовок)",
     )
+    block = {"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
+             "required": ["title", "body"]}
+    props = {"score": {"type": "integer"}, "emoji": {"type": "string"}}
+    props.update({l: block for l in langs})
+    tool = {"name": "post", "description": "Готовый пост для канала",
+            "input_schema": {"type": "object", "properties": props,
+                             "required": ["score", "emoji"] + list(langs)}}
     r = requests.post(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": AI_KEY, "anthropic-version": "2023-06-01",
                  "content-type": "application/json"},
-        json={"model": AI_MODEL, "max_tokens": 1200,
+        json={"model": AI_MODEL, "max_tokens": 1500,
+              "tools": [tool], "tool_choice": {"type": "tool", "name": "post"},
               "messages": [{"role": "user", "content": prompt}]},
         timeout=90,
     )
-    r.raise_for_status()
-    out = "".join(b.get("text", "") for b in r.json()["content"])
-    m = re.search(r"\{.*\}", out, flags=re.S)
-    return json.loads(m.group(0))
+    if not r.ok:
+        raise RuntimeError("API %s: %s" % (r.status_code, r.text[:200]))
+    for b in r.json()["content"]:
+        if b.get("type") == "tool_use":
+            return b["input"]
+    raise RuntimeError("ИИ не вернул пост")
 
 
 def plain_post(entry, langs):
@@ -271,8 +278,9 @@ def process_channel(db, cfg, ch):
         try:
             post = ai_post(ch, e, langs) if AI_KEY else plain_post(e, langs)
         except Exception as ex:
-            log.warning("ИИ не ответил (%s), публикую без него", ex)
-            post = plain_post(e, langs)
+            # с ключом ИИ сырой пост не публикуем: попробуем эту новость в следующий раз
+            log.warning("ИИ не ответил (%s), новость отложена", ex)
+            break
         mark_seen(db, e)
         if int(post.get("score", 10)) < cfg.get("min_score", 6):
             log.info("[%s] пропуск (оценка %s): %s", ch["name"], post.get("score"), e["title"])

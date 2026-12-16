@@ -480,14 +480,21 @@ def fetch_bank_rates(cur):
     return rows, upd
 
 
-def next_fact(db, ch):
-    try:
-        facts = [x.strip() for x in open("topics/facts_uz.txt", encoding="utf-8") if x.strip() and not x.startswith("#")]
-    except OSError:
-        return ""
+def post_fact(db, ch):
+    """Отдельный пост-карточка «Bilasizmi?» с коротким фактом о деньгах."""
+    import cards
+    facts = [x.strip() for x in open("topics/facts_uz.txt", encoding="utf-8") if x.strip() and not x.startswith("#")]
     idx = int(meta_get(db, "fact_idx:" + ch["name"]) or 0)
-    meta_set(db, "fact_idx:" + ch["name"], idx + 1)
-    return facts[idx % len(facts)]
+    uz, _, ru = facts[idx % len(facts)].partition("||")
+    uz, ru = uz.strip(), ru.strip()
+    os.makedirs("/tmp/cards", exist_ok=True)
+    path = cards.draw_fact("/tmp/cards/fact.png", uz, ru, ch["chat_id"] if str(ch["chat_id"]).startswith("@") else "")
+    cap = "🧠 <b>Bilasizmi?</b>\n%s\n\n🇷🇺 %s\n\n#bilasizmi" % (html.escape(uz), html.escape(ru))
+    ok = tg_album(ch["chat_id"], [path], cap)
+    if ok:
+        meta_set(db, "fact_idx:" + ch["name"], idx + 1)
+        log.info("[%s] опубликован факт №%d", ch["name"], idx + 1)
+    return ok
 
 
 def post_bank_rates(db, ch, cur):
@@ -506,7 +513,6 @@ def post_bank_rates(db, ch, cur):
     rows.sort(key=lambda x: x[0].lower())
     upd = upd or datetime.now(ZoneInfo("Asia/Tashkent"))
     date_lines = (upd.strftime("%d.%m.%Y"), upd.strftime("%H:%M"))
-    fact = next_fact(db, ch)
     per = 16
     pages = [rows[i:i + per] for i in range(0, len(rows), per)]
     os.makedirs("/tmp/cards", exist_ok=True)
@@ -515,7 +521,7 @@ def post_bank_rates(db, ch, cur):
         paths.append(cards.draw(
             "/tmp/cards/%s_%d.png" % (cur, i), "Banklarda %s kursi" % info["uz"], "Курс %s в банках, в сумах" % info["ru"],
             date_lines, ("Markaziy bank kursi · Курс ЦБ", fmt_num(cb)), part,
-            fact if i == len(pages) - 1 else "", best_buy, best_sell,
+            "", best_buy, best_sell,
             ("%d/%d" % (i + 1, len(pages))) if len(pages) > 1 else ""))
 
     def names(val, pos):
@@ -670,6 +676,8 @@ def process_schedule(db, cfg, ch):
                 ok = post_crypto(db, ch)
             elif slot["kind"].startswith("bank_"):
                 ok = post_bank_rates(db, ch, slot["kind"][5:])
+            elif slot["kind"] == "fact":
+                ok = post_fact(db, ch)
             else:
                 ok = gen_post(db, ch, slot, langs)
         except Exception as ex:
@@ -699,6 +707,8 @@ def run_now(db, cfg, ch):
                 post_crypto(db, ch)
             elif kind.startswith("bank_"):
                 post_bank_rates(db, ch, kind[5:])
+            elif kind == "fact":
+                post_fact(db, ch)
             elif kind == "news":
                 process_channel(db, cfg, ch)
             else:

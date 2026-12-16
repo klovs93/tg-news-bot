@@ -1,19 +1,19 @@
-# Короткие факты для блока «Bilasizmi?» на картинках с курсами. Одна строка = один факт.
-Birinchi bankomat 1967-yilda Londonda ishga tushgan.
-“Bank” so‘zi italyancha “banco” — sarroflar savdo qilgan stol-skameyka so‘zidan kelib chiqqan.
-Birinchi qog‘oz pullar Xitoyda, taxminan ming yil oldin paydo bo‘lgan.
-Dunyodagi eng qadimgi ishlab turgan bank — Italiyadagi Monte dei Paschi di Siena, 1472-yilda ochilgan.
-O‘zbek so‘mi 1994-yil 1-iyulda muomalaga kiritilgan.
-Birinchi tangalar miloddan avvalgi VII asrda Lidiya davlatida zarb qilingan.
-Bitcoin tarmog‘i 2009-yilda ishga tushgan.
-“Budjet” so‘zi fransuzcha “bougette” — charm hamyoncha so‘zidan kelib chiqqan.
-Dunyodagi birinchi fond birjasi 1602-yilda Amsterdamda ish boshlagan.
-Yevro naqd pul sifatida 2002-yilda muomalaga chiqqan.
-Yevropada birinchi qog‘oz pulni Shvetsiya 1661-yilda chiqargan.
-“Inflyatsiya” lotincha “inflatio” — shishish degan ma’noni bildiradi.
-Dunyodagi birinchi markaziy bank — Shvetsiya Riksbanki, 1668-yilda tashkil etilgan.
-“Kredit” so‘zi lotincha “credere” — ishonmoq so‘zidan olingan.
-Bank kartasidagi magnit tasma 1960-yillarda IBM muhandisi tomonidan ishlab chiqilgan.
-999,9 probali oltin — bu 99,99 foiz sof oltin degani.
-Birinchi keng tarqalgan to‘lov kartalaridan biri — Diners Club — 1950-yilda paydo bo‘lgan.
-“Kapital” so‘zi lotincha “caput” — bosh so‘zidan: boylik chorva boshi bilan o‘lchangan.
+# Факты для рубрики «Bilasizmi?». Формат строки: текст на узбекском || перевод на русский
+Birinchi bankomat 1967-yilda Londonda ishga tushgan. || Первый банкомат заработал в Лондоне в 1967 году.
+“Bank” so‘zi italyancha “banco” — sarroflar savdo qilgan stol-skameyka so‘zidan kelib chiqqan. || Слово «банк» произошло от итальянского «banco» — стола-скамьи, за которой работали менялы.
+Birinchi qog‘oz pullar Xitoyda, taxminan ming yil oldin paydo bo‘lgan. || Первые бумажные деньги появились в Китае около тысячи лет назад.
+Dunyodagi eng qadimgi ishlab turgan bank — Italiyadagi Monte dei Paschi di Siena, 1472-yilda ochilgan. || Старейший действующий банк мира — итальянский Monte dei Paschi di Siena, открыт в 1472 году.
+O‘zbek so‘mi 1994-yil 1-iyulda muomalaga kiritilgan. || Узбекский сум введён в обращение 1 июля 1994 года.
+Birinchi tangalar miloddan avvalgi VII asrda Lidiya davlatida zarb qilingan. || Первые монеты отчеканили в Лидии в VII веке до нашей эры.
+Bitcoin tarmog‘i 2009-yilda ishga tushgan. || Сеть Bitcoin заработала в 2009 году.
+“Budjet” so‘zi fransuzcha “bougette” — charm hamyoncha so‘zidan kelib chiqqan. || Слово «бюджет» произошло от французского «bougette» — кожаный кошелёк.
+Dunyodagi birinchi fond birjasi 1602-yilda Amsterdamda ish boshlagan. || Первая в мире фондовая биржа начала работу в Амстердаме в 1602 году.
+Yevro naqd pul sifatida 2002-yilda muomalaga chiqqan. || Наличные евро вошли в обращение в 2002 году.
+Yevropada birinchi qog‘oz pulni Shvetsiya 1661-yilda chiqargan. || Первые бумажные деньги в Европе выпустила Швеция в 1661 году.
+“Inflyatsiya” lotincha “inflatio” — shishish degan ma’noni bildiradi. || Слово «инфляция» произошло от латинского «inflatio» — вздутие.
+Dunyodagi birinchi markaziy bank — Shvetsiya Riksbanki, 1668-yilda tashkil etilgan. || Первый центральный банк мира — шведский Риксбанк, основан в 1668 году.
+“Kredit” so‘zi lotincha “credere” — ishonmoq so‘zidan olingan. || Слово «кредит» произошло от латинского «credere» — доверять.
+Bank kartasidagi magnit tasma 1960-yillarda IBM muhandisi tomonidan ishlab chiqilgan. || Магнитную полосу для банковских карт разработал инженер IBM в 1960-х годах.
+999,9 probali oltin — bu 99,99 foiz sof oltin degani. || Золото пробы 999,9 — это 99,99% чистого золота.
+Birinchi keng tarqalgan to‘lov kartalaridan biri — Diners Club — 1950-yilda paydo bo‘lgan. || Одна из первых массовых платёжных карт — Diners Club — появилась в 1950 году.
+“Kapital” so‘zi lotincha “caput” — bosh so‘zidan: boylik chorva boshi bilan o‘lchangan. || Слово «капитал» произошло от латинского «caput» — голова: богатство считали по головам скота.

@@ -119,3 +119,60 @@ def draw(path, title_uz, title_ru, date_lines, official, rows, fact, best_buy=No
     text(c, "@pulvabankuz", W / 2, H - 30, 26, MUTED, True, "c")
     s.write_to_png(path)
     return path
+
+
+def draw_fact(path, fact_uz, fact_ru, handle="@pulvabankuz"):
+    """Отдельная карточка рубрики «Bilasizmi?» — в своём, тёплом цвете."""
+    import cairocffi as cairo
+    W = H = 1080
+    AMBER = (1.0, 0.76, 0.28)
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    c = cairo.Context(s)
+    g = cairo.LinearGradient(0, 0, W, H)
+    g.add_color_stop_rgb(0, 0.16, 0.09, 0.33); g.add_color_stop_rgb(1, 0.07, 0.06, 0.20)
+    c.set_source(g); c.paint()
+    c.set_source_rgba(1.0, 0.76, 0.28, 0.07)
+    c.arc(W - 120, 150, 330, 0, 2 * math.pi); c.fill()
+    c.arc(90, H - 60, 240, 0, 2 * math.pi); c.fill()
+
+    def font(size, bold):
+        c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+        c.set_font_size(size)
+
+    def wrap(text, size, bold, maxw):
+        font(size, bold)
+        lines, cur = [], ""
+        for w in text.split():
+            t = (cur + " " + w).strip()
+            if c.text_extents(t)[4] <= maxw or not cur:
+                cur = t
+            else:
+                lines.append(cur); cur = w
+        lines.append(cur)
+        return lines
+
+    # значок-лампочка и заголовок
+    c.set_source_rgb(*AMBER); c.set_line_width(10); c.set_line_cap(cairo.LINE_CAP_ROUND)
+    c.arc(130, 170, 44, 0, 2 * math.pi); c.stroke()
+    c.move_to(112, 236); c.line_to(148, 236); c.stroke()
+    c.move_to(118, 258); c.line_to(142, 258); c.stroke()
+    font(64, True); c.set_source_rgb(*AMBER); c.move_to(210, 196); c.show_text("BILASIZMI?")
+    font(30, False); c.set_source_rgba(1, 1, 1, 0.55); c.move_to(212, 244); c.show_text("А вы знали?")
+    # текст факта: подбираем размер, чтобы поместился
+    size = 60
+    while True:
+        lines = wrap(fact_uz, size, True, W - 180)
+        if len(lines) * size * 1.3 <= 400 or size <= 36:
+            break
+        size -= 4
+    y = 400
+    for ln in lines:
+        font(size, True); c.set_source_rgb(1, 1, 1); c.move_to(90, y); c.show_text(ln); y += size * 1.3
+    c.set_source_rgb(*AMBER); c.set_line_width(6); c.move_to(90, y + 10); c.line_to(250, y + 10); c.stroke()
+    y += 80
+    for ln in wrap(fact_ru, 34, False, W - 180)[:5]:
+        font(34, False); c.set_source_rgba(1, 1, 1, 0.72); c.move_to(90, y); c.show_text(ln); y += 48
+    font(28, True); c.set_source_rgba(1, 1, 1, 0.5)
+    w = c.text_extents(handle)[4]; c.move_to((W - w) / 2, H - 50); c.show_text(handle)
+    s.write_to_png(path)
+    return path

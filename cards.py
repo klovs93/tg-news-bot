@@ -227,3 +227,68 @@ def draw_gold(path, date, rows, handle="@pulvabankuz"):
     text(handle, W / 2, H - 36, 26, (0.75, 0.68, 0.52), True, "c")
     s.write_to_png(path)
     return path
+
+
+def draw_week(path, period, series, handle="@pulvabankuz"):
+    """Итоги недели: графики курса. series: [(название, [значения по дням], [подписи дней])]."""
+    import cairocffi as cairo
+    W, ph = 1080, 380
+    H = 250 + ph * len(series) + 90
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    c = cairo.Context(s)
+    c.set_source_rgb(*BG); c.paint()
+    g = cairo.LinearGradient(0, 0, W, 210)
+    g.add_color_stop_rgb(0, 0.05, 0.30, 0.24); g.add_color_stop_rgb(1, 0.03, 0.15, 0.13)
+    c.set_source(g); c.rectangle(0, 0, W, 210); c.fill()
+
+    def text(t, x, y, size, color, bold=False, align="l"):
+        c.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
+        c.set_font_size(size)
+        w = c.text_extents(t)[4]
+        x = x - w if align == "r" else (x - w / 2 if align == "c" else x)
+        c.set_source_rgb(*color); c.move_to(x, y); c.show_text(t)
+
+    def rrect(x, y, w, h, r):
+        c.new_sub_path()
+        c.arc(x + w - r, y + r, r, -math.pi / 2, 0); c.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        c.arc(x + r, y + h - r, r, math.pi / 2, math.pi); c.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        c.close_path()
+
+    text("Hafta yakuni", 60, 100, 52, WHITE, True)
+    text("Итоги недели · курс Центробанка · " + period, 60, 152, 26, MUTED)
+    y = 240
+    for name, vals, labels in series:
+        rrect(40, y, W - 80, ph - 24, 20); c.set_source_rgb(*CARD); c.fill()
+        first, last = vals[0], vals[-1]
+        ch = (last - first) / first * 100 if first else 0
+        up = ch > 0.0001
+        col = GREEN if up else ((0.93, 0.42, 0.45) if ch < -0.0001 else MUTED)
+        text(name, 70, y + 58, 34, WHITE, True)
+        text(("{:,.2f}".format(last)).replace(",", " ").replace(".", ","), W - 70, y + 58, 38, WHITE, True, "r")
+        sign = "+" if up else ("−" if ch < 0 else "")
+        text("%s%s%% hafta davomida · за неделю" % (sign, ("%.2f" % abs(ch)).replace(".", ",")), W - 70, y + 98, 24, col, True, "r")
+        x0, x1, y0, y1 = 90, W - 90, y + 290, y + 135
+        lo, hi = min(vals), max(vals)
+        span = (hi - lo) or (hi * 0.001) or 1
+        pts = [(x0 + (x1 - x0) * i / max(1, len(vals) - 1), y0 - (v - lo) / span * (y0 - y1)) for i, v in enumerate(vals)]
+        c.set_source_rgba(1, 1, 1, 0.07); c.set_line_width(1)
+        for k in range(3):
+            yy = y1 + (y0 - y1) * k / 2
+            c.move_to(x0, yy); c.line_to(x1, yy); c.stroke()
+        c.move_to(pts[0][0], y0 + 8)
+        for p in pts:
+            c.line_to(*p)
+        c.line_to(pts[-1][0], y0 + 8); c.close_path()
+        c.set_source_rgba(col[0], col[1], col[2], 0.13); c.fill()
+        c.set_line_width(6); c.set_line_join(cairo.LINE_JOIN_ROUND); c.set_line_cap(cairo.LINE_CAP_ROUND)
+        c.set_source_rgb(*col); c.move_to(*pts[0])
+        for p in pts[1:]:
+            c.line_to(*p)
+        c.stroke()
+        for (px, py), lb in zip(pts, labels):
+            c.set_source_rgb(*col); c.arc(px, py, 8, 0, 2 * math.pi); c.fill()
+            text(lb, px, y0 + 44, 21, MUTED, False, "c")
+        y += ph
+    text(handle, W / 2, H - 36, 26, MUTED, True, "c")
+    s.write_to_png(path)
+    return path

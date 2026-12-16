@@ -265,7 +265,7 @@ def build_text(post, entry, channel, langs):
 def tg(method, payload):
     if DRY_RUN:
         log.info("[DRY_RUN] %s -> %s\n%s", method, payload.get("chat_id"),
-                 payload.get("caption") or payload.get("text"))
+                 payload.get("caption") or payload.get("text") or payload)
         return True
     r = requests.post("https://api.telegram.org/bot%s/%s" % (BOT_TOKEN, method),
                       json=payload, timeout=60)
@@ -590,6 +590,85 @@ def post_gold(db, ch, force=False):
     return ok
 
 
+def post_week(db, ch):
+    """Итоги недели: как менялись курсы ЦБ за последние 7 дней (график)."""
+    import cards
+    today = datetime.now(ZoneInfo("Asia/Tashkent")).date()
+    days = [today - timedelta(days=i) for i in range(6, -1, -1)]
+    series, summary = [], []
+    for code, name in (("USD", "AQSh dollari · USD"), ("RUB", "Rossiya rubli · RUB"), ("EUR", "Yevro · EUR")):
+        vals = []
+        for d in days:
+            r = requests.get("https://cbu.uz/uz/arkhiv-kursov-valyut/json/%s/%s/" % (code, d.isoformat()),
+                             headers=UA, timeout=30)
+            r.raise_for_status()
+            vals.append(float(r.json()[0]["Rate"]))
+        series.append((name, vals, [d.strftime("%d.%m") for d in days]))
+        chg = (vals[-1] - vals[0]) / vals[0] * 100
+        arrow = "🔺" if chg > 0.0001 else ("🔻" if chg < -0.0001 else "▫️")
+        summary.append("%s <b>%s</b>: %s → %s (%s%s%%)" % (
+            arrow, code, fmt_num(vals[0]), fmt_num(vals[-1]), "+" if chg > 0 else "", ("%.2f" % chg).replace(".", ",")))
+    period = "%s–%s" % (days[0].strftime("%d.%m"), days[-1].strftime("%d.%m.%Y"))
+    os.makedirs("/tmp/cards", exist_ok=True)
+    path = cards.draw_week("/tmp/cards/week.png", period, series)
+    cap = ("📈 <b>Hafta yakuni: %s</b>\nMarkaziy bank rasmiy kursi qanday o‘zgardi:\n\n%s\n\n"
+           "🇷🇺 Итоги недели: как изменился официальный курс Центробанка за 7 дней.\n\n"
+           '🔗 <a href="https://cbu.uz/uz/arkhiv-kursov-valyut/">Manba: cbu.uz</a>\n#hafta #kurs'
+           % (period, "\n".join(summary)))
+    ok = tg_album(ch["chat_id"], [path], cap)
+    if ok:
+        log.info("[%s] опубликованы итоги недели", ch["name"])
+    return ok
+
+
+QUIZ_PROMPT = """Ты автор Telegram-канала о личных финансах для обычных людей в Узбекистане.
+Составь одну викторину на узбекском языке (латиница) по теме: {topic}
+
+Требования:
+- вопрос до 250 знаков, простой и однозначный; лучше всего короткая задача с круглыми числами в сумах
+  или вопрос на понимание принципа;
+- ровно 4 варианта ответа, каждый до 80 знаков; правильный только один, остальные правдоподобные;
+- объяснение правильного ответа до 180 знаков, с расчётом, если это задача;
+- перепроверь арифметику: правильный ответ должен точно получаться из условия;
+- не называй конкретные банки, действующие ставки и законы.
+
+Верни результат через инструмент quiz."""
+
+
+def post_quiz(db, ch, slot):
+    """Викторина — настоящий опрос Telegram с правильным ответом."""
+    titles = recent_titles(db, ch["name"] + ":lesson", 7)
+    topics = [t.strip() for t in open(slot["topics"], encoding="utf-8") if t.strip() and not t.startswith("#")]
+    idx = int(meta_get(db, "quiz_idx:" + ch["name"]) or 0)
+    topic = topics[idx % len(topics)]
+    tool = {"name": "quiz", "description": "Викторина", "input_schema": {"type": "object", "properties": {
+        "question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}},
+        "correct_index": {"type": "integer", "description": "номер правильного варианта, считая с 0"},
+        "explanation": {"type": "string"}}, "required": ["question", "options", "correct_index", "explanation"]}}
+    r = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": AI_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+        json={"model": slot.get("model") or AI_MODEL, "max_tokens": 3000, "tools": [tool],
+              "tool_choice": {"type": "auto"},
+              "messages": [{"role": "user", "content": QUIZ_PROMPT.format(topic=topic)}]}, timeout=120)
+    if not r.ok:
+        raise RuntimeError("API %s: %s" % (r.status_code, r.text[:200]))
+    q = next((b["input"] for b in r.json()["content"] if b.get("type") == "tool_use"), None)
+    if (not q or len(q.get("options") or []) != 4 or not 0 <= int(q.get("correct_index", -1)) <= 3
+            or not q.get("question") or len(q["question"]) > 300 or any(len(o) > 100 for o in q["options"])):
+        raise RuntimeError("ИИ вернул некорректную викторину")
+    payload = {"chat_id": ch["chat_id"], "question": "🧩 Viktorina: " + q["question"].strip(),
+               "options": [{"text": o.strip()} for o in q["options"]], "type": "quiz",
+               "correct_option_id": int(q["correct_index"]), "explanation": (q.get("explanation") or "")[:200],
+               "is_anonymous": True}
+    payload["question"] = payload["question"][:300]
+    if tg("sendPoll", payload):
+        meta_set(db, "quiz_idx:" + ch["name"], idx + 1)
+        log.info("[%s] викторина: %s", ch["name"], topic)
+        return True
+    return False
+
+
 STABLE = {"usdt", "usdc", "dai", "busd", "fdusd", "usde", "usds", "tusd", "pyusd", "usd1", "usdd", "frax"}
 
 
@@ -724,6 +803,10 @@ def process_schedule(db, cfg, ch):
                 ok = post_fact(db, ch)
             elif slot["kind"] == "gold":
                 ok = post_gold(db, ch)
+            elif slot["kind"] == "week":
+                ok = post_week(db, ch)
+            elif slot["kind"] == "quiz":
+                ok = post_quiz(db, ch, slot)
             else:
                 ok = gen_post(db, ch, slot, langs)
         except Exception as ex:
@@ -757,6 +840,10 @@ def run_now(db, cfg, ch):
                 post_fact(db, ch)
             elif kind == "gold":
                 post_gold(db, ch, force=True)
+            elif kind == "week":
+                post_week(db, ch)
+            elif kind == "quiz":
+                post_quiz(db, ch, next(s for s in ch.get("schedule") or [] if s["kind"] == "quiz"))
             elif kind == "news":
                 process_channel(db, cfg, ch)
             else:

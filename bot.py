@@ -58,6 +58,25 @@ def remember_post(db, channel, title):
     db.commit()
 
 
+def stems(title):
+    """Грубые «корни» слов заголовка: первые 5 букв слов длиной от 5 знаков."""
+    t = re.sub(r"[‘’ʻʼ`']", "", (title or "").lower())
+    return {w[:5] for w in re.findall(r"[^\W\d_]{5,}", t)}
+
+
+def looks_like_repeat(title, recent):
+    """True, если заголовок слишком похож на один из недавних (та же новость из другого источника)."""
+    a = stems(title)
+    if len(a) < 2:
+        return False
+    for old in recent:
+        b = stems(old)
+        common = len(a & b)
+        if common >= 3 or (common >= 2 and common >= 0.6 * min(len(a), len(b))):
+            return True
+    return False
+
+
 def norm_title(t):
     return re.sub(r"[^\w]+", " ", (t or "").lower()).strip()
 
@@ -386,6 +405,10 @@ def process_channel(db, cfg, ch):
         mark_seen(db, e)
         if post.get("duplicate"):
             log.info("[%s] пропуск (повтор темы): %s", ch["name"], e["title"])
+            continue
+        new_title = (post.get(langs[0]) or {}).get("title") or e["title"]
+        if looks_like_repeat(new_title, recent_titles(db, ch["name"], 20)):
+            log.info("[%s] пропуск (похоже на недавний пост): %s", ch["name"], new_title)
             continue
         if int(post.get("score", 10)) < cfg.get("min_score", 6):
             log.info("[%s] пропуск (оценка %s): %s", ch["name"], post.get("score"), e["title"])

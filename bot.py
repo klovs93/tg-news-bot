@@ -973,7 +973,7 @@ def run_now(db, cfg, ch):
     for kind in rn.get("kinds") or []:
         try:
             if kind == "rates":
-                post_rates(db, ch, remember=False)
+                post_rates(db, ch)
             elif kind == "crypto":
                 post_crypto(db, ch)
             elif kind.startswith("bank_"):

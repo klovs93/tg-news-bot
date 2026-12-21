@@ -89,15 +89,15 @@ channels:
       - https://daryo.uz/feed/
       - https://uznews.uz/rss
     schedule:
-      - time: "09:00"
-        kind: rates
-      - time: "09:10"
-        kind: crypto
       - time: "10:00"
-        kind: bank_usd           # таблица курса доллара по банкам (картинки)
+        kind: rates
+      - time: "10:05"
+        kind: crypto
       - time: "10:10"
-        kind: bank_rub           # таблица курса рубля по банкам
+        kind: bank_usd           # таблица курса доллара по банкам (картинки)
       - time: "10:20"
+        kind: bank_rub           # таблица курса рубля по банкам
+      - time: "10:30"
         kind: bank_eur           # таблица курса евро по банкам
       - time: "11:00"
         kind: gold               # цены ЦБ на золотые слитки (выходит, когда цена обновилась)
